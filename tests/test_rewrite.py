@@ -1219,7 +1219,8 @@ def test_champion_from_the_original_sentence_may_be_added_as_address(monkeypatch
 
 
 @pytest.mark.parametrize(
-    "text", ["와드 좀 박아 줘", "용 먼저 치자", "합류해 줄래?", "와드 설치 부탁해요", "텔 아끼지 마"]
+    "text",
+    ["와드 좀 박아 줘", "용 먼저 치자", "합류해 줄래?", "와드 설치 부탁해요", "텔 아끼지 마", "정글 레드 먹고 탑 와"],
 )
 def test_moderate_tone_passes(text):
     assert ("말투", True) in [(label, ok) for label, ok, _ in impl._output_checks(text, text, [], [])]
