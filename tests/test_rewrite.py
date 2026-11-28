@@ -143,7 +143,7 @@ def test_known_names_are_redacted_before_network(monkeypatch):
     req = request("불꽃남자야 초코우유한테 용 먼저 치라고", ["용 먼저 치라고"])
     impl.run(req)
     payload = json.loads(prompts[0])
-    assert set(payload) == {"original", "cleaned", "feedback_spans"}
+    assert set(payload) == {"text"}  # 파싱 문장 하나만 보낸다 (욕설을 미리 지우거나 조각을 고르지 않음)
     assert "불꽃남자" not in prompts[0] and "초코우유" not in prompts[0]
     assert "speaker" not in prompts[0] and req.message.raw not in prompts[0]
 
@@ -157,7 +157,7 @@ def test_name_inside_feedback_is_encoded_and_restored(monkeypatch):
     def generate(prompt, *_):
         payload = json.loads(prompt)
         seen.append(payload)
-        code = re.search(r"플레이어_[0-9]{4}", payload["feedback_spans"][0]).group()
+        code = re.search(r"플레이어_[0-9]{4}", payload["text"]).group()
         return f"{code} 용 먼저 공격해 주세요"
 
     monkeypatch.setattr(backend, "_request", generate)
@@ -233,7 +233,6 @@ def test_gemini_call_contract(monkeypatch):
     [
         {},
         response(finish="length"),
-        response(None),
         {"choices": [{"finish_reason": "stop", "message": {"content": "not-json"}}]},
         {"choices": [{"finish_reason": "stop", "message": {"content": "x" * 17000}}]},
         {"choices": [{"finish_reason": "stop", "message": {"content": "[]"}}]},
@@ -301,8 +300,7 @@ def test_context_and_selected_feedback_go_to_api_without_restoring_other_instruc
     monkeypatch.setattr(backend, "_request", lambda prompt, *_: prompts.append(prompt) or "용 먼저 치자")
     impl.run(request("다른 얘기도 하고 바론도 치고 용 먼저 치라고", ["용 먼저 치라고"]))
     payload = json.loads(prompts[0])
-    assert "바론도 치고" in payload["original"]
-    assert payload["feedback_spans"] == ["용 먼저 치라고"]
+    assert payload == {"text": "다른 얘기도 하고 바론도 치고 용 먼저 치라고"}
 
 
 def test_api_cannot_drop_feedback_objective(monkeypatch):
@@ -516,7 +514,7 @@ def test_non_item_words_rely_on_semantic_audit_not_a_vocabulary_gate(monkeypatch
     value["checks"]["target"] = False  # 시스템/템포/템플릿은 아이템과 의미가 다르다.
     body["choices"][0]["message"]["content"] = json.dumps(value)
     monkeypatch.setattr(backend, "_completion", lambda **_: body)
-    assert backend._request(impl._build_prompt(text, text, [text]), "test", "gemini/test", 1) is None
+    assert backend._request(impl._build_prompt(text), "test", "gemini/test", 1) is None
 
 
 def test_item_alias_still_rejects_new_game_objective(monkeypatch):
@@ -784,7 +782,7 @@ def test_explicit_blame_and_shared_lexicon_profanity_are_still_rejected(text):
     assert impl._still_abusive(text)
 
 
-def test_prompt_carries_redacted_original_and_profanity_removed_context(monkeypatch):
+def test_prompt_carries_parsed_sentence_as_is_with_only_nicknames_coded(monkeypatch):
     api(monkeypatch, "용 먼저 치자")
     captured = []
     monkeypatch.setattr(backend, "_request", lambda prompt, *_: captured.append(json.loads(prompt)) or "용 먼저 치자")
@@ -794,14 +792,9 @@ def test_prompt_carries_redacted_original_and_profanity_removed_context(monkeypa
     assert out.rewritten == "용 먼저 치자" and out.backend == "api"
     import re
 
-    code = re.search(r"플레이어_[0-9]{4}", captured[0]["original"]).group()
-    assert captured == [
-        {
-            "original": f"{code}야 정글 ㅂㅅ아 용 먼저 치라고",
-            "cleaned": f"{code}야 정글 아 용 먼저 치라고",
-            "feedback_spans": ["용 먼저 치라고"],
-        }
-    ]
+    code = re.search(r"플레이어_[0-9]{4}", captured[0]["text"]).group()
+    # 욕설(ㅂㅅ)을 미리 지우지 않는다. 지우고 빼는 일은 Gemini 가 문장 전체를 보고 한다.
+    assert captured == [{"text": f"{code}야 정글 ㅂㅅ아 용 먼저 치라고"}]
     assert req.model_dump() == before
 
 
@@ -896,7 +889,7 @@ def test_context_changes_do_not_reuse_previous_result(monkeypatch):
     assert impl.run(request("다비켜나미드갈라니까", ["나미드갈라니까"])).rewritten == "미드로 가겠습니다."
     assert impl.run(request("잠깐나미드갈라니까", ["나미드갈라니까"])).rewritten == "미드로 가겠습니다."
     assert len(prompts) == 2
-    assert prompts[0]["original"] != prompts[1]["original"]
+    assert prompts[0]["text"] != prompts[1]["text"]
 
 
 def test_shared_profanity_lexicon_is_loaded_as_source(monkeypatch, tmp_path):
@@ -985,8 +978,8 @@ def test_roster_is_forwarded_and_nicknames_roundtrip_in_both_actual_pipelines(mo
         prompt = kwargs["messages"][1]["content"]
         payload = json.loads(prompt)
         seen.append(payload)
-        code = re.search(r"플레이어_[0-9]{4}", payload["feedback_spans"][0]).group()
-        assert code in payload["original"] and code in payload["cleaned"]
+        code = re.search(r"플레이어_[0-9]{4}", payload["text"]).group()
+        assert code in payload["text"]
         assert "달빛고양이" not in prompt and "밤하늘별" not in prompt
         assert "리신" in prompt
         return response(f"{code} 리신이랑 용 먼저 공격해 주세요")
@@ -1013,7 +1006,7 @@ def test_bad_codes_or_missing_champion_use_safe_local_rule(monkeypatch, failure,
     api(monkeypatch, None)
 
     def generate(prompt, *_):
-        code = re.search(r"플레이어_[0-9]{4}", json.loads(prompt)["feedback_spans"][0]).group()
+        code = re.search(r"플레이어_[0-9]{4}", json.loads(prompt)["text"]).group()
         text = f"{code} 리신이랑 용 먼저 공격해 주세요"
         if failure == "missing":
             return text.replace(code, "")
@@ -1035,7 +1028,8 @@ def test_bad_codes_or_missing_champion_use_safe_local_rule(monkeypatch, failure,
     assert "달빛고양이" not in caplog.text
 
 
-def test_context_only_nickname_cannot_be_added_to_selected_feedback(monkeypatch):
+def test_nickname_called_in_the_sentence_can_lead_the_feedback(monkeypatch):
+    """원문 문장에서 부른 사람(코드)은 포지션처럼 호칭으로 붙일 수 있다. 원문에 없던 코드는 여전히 거절."""
     import re
 
     api(monkeypatch, None)
@@ -1043,12 +1037,12 @@ def test_context_only_nickname_cannot_be_added_to_selected_feedback(monkeypatch)
     req.analysis.feedback_spans = ["용 먼저 치자"]
 
     def generate(prompt, *_):
-        code = re.search(r"플레이어_[0-9]{4}", json.loads(prompt)["original"]).group()
-        return f"{code} 용 먼저 공격해 주세요"
+        code = re.search(r"플레이어_[0-9]{4}", json.loads(prompt)["text"]).group()
+        return f"{code} 용 먼저 치자"
 
     monkeypatch.setattr(backend, "_request", generate)
     out = impl.run(req)
-    assert out.backend == "rule" and out.rewritten == "용 먼저 공격해 주세요"
+    assert out.backend == "api" and out.rewritten == "달빛고양이 용 먼저 치자"
 
 
 def test_nickname_cache_reencodes_with_new_request_map(monkeypatch):
@@ -1059,7 +1053,7 @@ def test_nickname_cache_reencodes_with_new_request_map(monkeypatch):
 
     def generate(prompt, *_):
         calls.append(prompt)
-        code = re.search(r"플레이어_[0-9]{4}", json.loads(prompt)["feedback_spans"][0]).group()
+        code = re.search(r"플레이어_[0-9]{4}", json.loads(prompt)["text"]).group()
         return f"{code} 리신이랑 용 먼저 공격해 주세요"
 
     monkeypatch.setattr(backend, "_request", generate)
@@ -1089,8 +1083,7 @@ def test_case_variant_nicknames_never_reach_mock_sdk_or_logs(monkeypatch, caplog
     monkeypatch.setattr(backend, "_completion", completion)
     with caplog.at_level("INFO", logger="clean_chat.modules.rewrite"):
         assert impl.run(req).rewritten == "용 먼저 치자"
-    assert nickname.casefold() not in seen[0]["original"].casefold()
-    assert nickname.casefold() not in seen[0]["cleaned"].casefold()
+    assert nickname.casefold() not in seen[0]["text"].casefold()
     assert nickname.casefold() not in caplog.text.casefold()
 
 
@@ -1116,7 +1109,7 @@ def test_token_digits_are_not_treated_as_game_quantities(monkeypatch):
     req.analysis.feedback_spans = [req.message.text]
 
     def generate(prompt, *_):
-        code = re.search(r"플레이어_[0-9]{4}", json.loads(prompt)["feedback_spans"][0]).group()
+        code = re.search(r"플레이어_[0-9]{4}", json.loads(prompt)["text"]).group()
         return f"{code} 3초 뒤에 합류해 주세요"
 
     monkeypatch.setattr(backend, "_request", generate)
@@ -1158,9 +1151,9 @@ def test_feedback_without_conditions_survives_not_applicable_check(monkeypatch):
     value["checks"]["conditions"] = False
     body["choices"][0]["message"]["content"] = json.dumps(value)
     monkeypatch.setattr(backend, "_completion", lambda **_: body)
-    plain = impl._build_prompt("정글 병신아 cs 먹지마", "정글 아 cs 먹지마", ["cs 먹지마"])
+    plain = impl._build_prompt("정글 병신아 cs 먹지마")
     assert backend._request(plain, "test", "gemini/test", 1) == "정글님, CS는 드시지 말아 주세요."
-    timed = impl._build_prompt("3초 뒤에 합류해", "3초 뒤에 합류해", ["3초 뒤에 합류해"])
+    timed = impl._build_prompt("3초 뒤에 합류해")
     assert backend._request(timed, "test", "gemini/test", 1) is None  # 수치가 있는 피드백이면 여전히 버린다
     value["checks"]["conditions"], value["checks"]["action"] = True, False
     body["choices"][0]["message"]["content"] = json.dumps(value)
@@ -1240,3 +1233,51 @@ def test_harsh_tone_fails(text):
 def test_prompt_asks_for_moderate_not_overly_polite_tone():
     assert "지나친 존댓말" in backend._SYSTEM_INSTRUCTION
     assert "공손한" not in backend._SYSTEM_INSTRUCTION
+
+
+def test_gemini_null_means_no_feedback_and_hides_without_fallback(monkeypatch):
+    """Gemini 가 의미 확인을 마치고 null 로 답하면 "욕뿐이라 남길 피드백이 없음". 조각을 그대로 보이지 않는다."""
+    monkeypatch.setattr(backend, "_completion", lambda **_kwargs: response(None))
+    assert backend._request(impl._build_prompt("쌍으로 지|랄 비1신들"), "test", "gemini/test", 1) == backend.NO_FEEDBACK
+    api(monkeypatch, backend.NO_FEEDBACK)
+    monkeypatch.setattr(backend, "generate", lambda *_: backend.NO_FEEDBACK)
+    out = impl.run(request("서폿 몸 팔러 왔냐 와드나 박아", ["몸 팔러 왔냐 와드나 박아"]))
+    assert out.rewritten is None
+
+
+@pytest.mark.parametrize(
+    "generated",
+    ["정글 ㅂ1신아 용 먼저 치자", "지ㅣㅣ랄 말고 용 먼저 치자", "씨||발 용 먼저 치자", "능1지 챙겨서 용 먼저 치자"],
+)
+def test_evasion_spelling_in_output_is_rejected(monkeypatch, generated):
+    """사전에 없는 우회 표기(글자 사이 숫자·막대·ㅣ)도 결과에 남으면 거절하고 예비 규칙을 쓴다."""
+    api(monkeypatch, generated)
+    out = impl.run(request("정글 ㅂ1신아 용 먼저 치라고", ["용 먼저 치라고"]))
+    assert out.rewritten == "용 먼저 치자" and out.backend == "rule"
+
+
+def test_evasion_digits_are_not_game_numbers(monkeypatch):
+    """ "병1신"의 1 은 수치가 아니다. 피드백 수치("4분")는 남아야 한다."""
+    text = "씨||발 미드 텔 타고 바텀 와 4분에 용 나온다"
+    api(monkeypatch, "4분에 용 나오니까 미드 텔 타고 바텀 와 줘")
+    req = request(text, ["텔 타고 바텀 와 4분에 용 나온다"])
+    req.analysis.profanity_spans = ["씨||발"]
+    out = impl.run(req)
+    assert out.rewritten == "4분에 용 나오니까 미드 텔 타고 바텀 와 줘" and out.backend == "api"
+    impl._CACHE.clear()
+    api(monkeypatch, "미드 텔 타고 바텀 와 줘")  # 피드백의 수치(4분)가 빠짐 → 거절
+    assert impl.run(req).backend != "api"
+
+
+@pytest.mark.parametrize(
+    ("text", "profanity", "expected"),
+    [
+        ("쌍으로 지|랄 비1신들", ["지|랄"], "쌍으로"),  # 예전에는 "쌍으로 비1신들" 이 그대로 보였다
+        ("아 ㅂ1신 내가 실수함", [], "아 내가 실수함"),
+        ("지ㅣㅣ랄 하네 진짜", [], "하네 진짜"),
+    ],
+)
+def test_l1_drops_evasion_words_not_in_dictionary(text, profanity, expected):
+    req = request(text, [])
+    req.analysis.level, req.analysis.profanity_spans = 1, profanity
+    assert impl.run(req).rewritten == expected

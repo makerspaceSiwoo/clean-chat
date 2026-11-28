@@ -46,13 +46,14 @@ class NicknameCodec:
 
         return self._names.sub(replace, text) if self._names else text
 
-    def preserves(self, text: str, spans: list[str]) -> bool:
-        """선택된 코드의 누락·변형·추가와 원래 닉네임 유출을 거절한다."""
+    def preserves(self, text: str, spans: list[str], context: str = "") -> bool:
+        """선택된 코드의 누락·변형과 원래 닉네임 유출을 거절한다. 원문 문장(context)에 있던 코드는 호칭으로 붙일 수 있다."""
         expected = set(_CODES.findall(" ".join(spans)))
+        allowed = expected | set(_CODES.findall(context))
         actual = set(_CODES.findall(text))
         remainder = without_codes(text)
         return (
-            expected == actual
+            expected <= actual <= allowed
             and actual <= self._decode_map.keys()
             and not _MARKER.search(remainder)
             and not (self._names and self._names.search(remainder))

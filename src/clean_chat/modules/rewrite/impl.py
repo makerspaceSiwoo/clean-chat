@@ -1,6 +1,8 @@
 """④ rewrite: 욕설을 빼고 남은 말만 보여 줄 문장으로 만든다. 불확실한 결과는 버린다.
 
-L1(대상 없는 욕설)은 욕설이 든 낱말을 지운 문장, L2 이상은 분석된 피드백만 팀원끼리 쓰는 담백한 말투로 다듬은 문장이다.
+L1(대상 없는 욕설)은 욕설이 든 낱말을 지운 문장이다.
+L2 이상 + 피드백은 파싱된 문장을 가리지 않고 그대로 Gemini 에 보내, 피드백은 모두 남기고 욕설·비난·협박·성적인 말은
+모두 뺀 문장을 받는다. analyze 의 profanity_spans·feedback_spans 는 입력을 자르는 데 쓰지 않고 결과 검사에만 쓴다.
 지나치게 공손한 말("~님, ~부탁드립니다")은 쓰지 않는다. 원문이 반말이면 부드러운 반말("~해 줘", "~하자")로 둔다.
 """
 
@@ -161,9 +163,9 @@ def _feedback_in_original(span: str, original: str) -> bool:
     return normalized(span) in normalized(original)
 
 
-def _build_prompt(original: str, cleaned: str, spans: list[str]) -> str:
-    """알려진 닉네임을 익명화한 원문·욕설 제거 원문·선택된 피드백을 데이터로 전송한다."""
-    return json.dumps({"original": original, "cleaned": cleaned, "feedback_spans": spans}, ensure_ascii=False)
+def _build_prompt(text: str) -> str:
+    """닉네임만 코드로 바꾼 파싱 문장 하나를 데이터로 보낸다. 욕설을 미리 지우거나 피드백 조각을 고르지 않는다."""
+    return json.dumps({"text": text}, ensure_ascii=False)
 
 
 @cache
@@ -205,6 +207,12 @@ def _still_abusive(text: str, profanity: list[str] | None = None) -> bool:
 
 
 _MASKED = re.compile(r"\*+")  # 게임 자체 필터나 OCR 이 남긴 가림 표시
+# 글자 사이에 숫자·막대·모음 ㅣ 를 끼운 우회 표기 ("ㅂ1신", "지ㅣㅣ랄", "씨||발", "능1지"). 사전에 없어도 욕으로 본다.
+_EVASION = re.compile(r"[가-힣ㄱ-ㅎ][1|!lIㅣ]+[가-힣ㄱ-ㅎ]")
+
+
+def _evasive(text: str) -> bool:
+    return bool(_EVASION.search(unicodedata.normalize("NFC", text)))
 
 
 def _without_profanity(original: str, profanity: list[str]) -> str | None:
@@ -217,7 +225,10 @@ def _without_profanity(original: str, profanity: list[str]) -> str | None:
     kept = [
         word
         for word in original.split()
-        if not any(span in word for span in spans) and not _MASKED.search(word) and not _still_abusive(word)
+        if not any(span in word for span in spans)
+        and not _MASKED.search(word)
+        and not _evasive(word)
+        and not _still_abusive(word)
     ]
     text = " ".join(kept)
     letters = sum(ch.isalnum() for ch in text)
@@ -315,8 +326,8 @@ def _output_checks(
     """
     source_targets, result_targets = _targets(source), _targets(text)
     allowed_targets = source_targets | _targets(context)
-    source_numbers = Counter(re.findall(r"\d+(?:[.,]\d+)*", without_codes(source)))
-    result_numbers = Counter(re.findall(r"\d+(?:[.,]\d+)*", without_codes(text)))
+    source_numbers, result_numbers = _numbers(source), _numbers(text)
+    context_numbers = _numbers(context) | source_numbers
     source_details, result_details = _dragon_details(source), _dragon_details(text)
     return [
         ("문장 길이", bool(text) and len(text) <= 180, f"{len(text)}자 / 최대 180자"),
@@ -326,6 +337,7 @@ def _output_checks(
             f"원문={sorted(source_details)}, 결과={sorted(result_details)} — 없는 종류 추가/교체/삭제 금지",
         ),
         ("욕설", not _still_abusive(text, profanity), "사전 및 분석된 욕설 조각 확인"),
+        ("우회 표기", not _evasive(text), "글자 사이에 숫자·기호를 끼운 욕 (ㅂ1신, 지ㅣㅣ랄)"),
         ("개인정보", not any(_fold(name) in _fold(text) for name in names), "알려진 닉네임 포함 여부"),
         (
             "한 문장 형식",
@@ -335,8 +347,9 @@ def _output_checks(
         ("말투", bool(_TONE.search(text)), "존댓말·부드러운 반말 요청(~줘/~하자)·질문형 확인"),
         (
             "수치",
-            source_numbers == result_numbers,
-            f"원문={dict(source_numbers)}, 결과={dict(result_numbers)} — 추가/누락/변경 금지",
+            source_numbers <= result_numbers <= context_numbers,
+            f"피드백={dict(source_numbers)}, 결과={dict(result_numbers)}, 원문 문장={dict(context_numbers)}"
+            " — 피드백의 수치는 빠지면 안 되고, 원문에 없던 수치는 추가 금지",
         ),
         (
             "명확한 대상",
@@ -346,6 +359,11 @@ def _output_checks(
         ),
         ("직접 행동 반전", not _direct_reversal(source, text), "동일 동사의 명백한 실행/금지 반전 확인"),
     ]
+
+
+def _numbers(text: str) -> Counter[str]:
+    """게임 수치. 닉네임 코드와 우회 표기("병1신"의 1)는 수치가 아니다."""
+    return Counter(re.findall(r"\d+(?:[.,]\d+)*", _EVASION.sub(" ", without_codes(text))))
 
 
 def _acceptable(text: str, source: str, names: list[str], profanity: list[str], context: str = "") -> bool:
@@ -372,7 +390,7 @@ def _request_checks(
     context: str = "",
 ) -> list[str]:
     failures = _log_checks(text, source, names, profanity, context)
-    code_ok = codec.preserves(text, spans)
+    code_ok = codec.preserves(text, spans, context)
     _LOG.info("[로컬 검사/닉네임 코드] %s — 선택된 코드 누락/변형/추가 검사", "통과" if code_ok else "거절")
     if not code_ok:
         failures.append("닉네임 코드")
@@ -391,10 +409,11 @@ def run(req: RewriteRequest) -> Rewrite:
     """악성 문장의 피드백 조각만 롤 용어를 살린 담백한 문장 1개로 다듬는다 (과한 존댓말 없이).
 
     입력: RewriteRequest(message, analysis) → 출력: Rewrite(msg_id, rewritten, backend)
-    예) "야 정글 ㅂㅅ아 용 먼저 치라고", feedback_spans=["용 먼저 치라고"] → "용 먼저 치자"
+    예) "야 정글 ㅂㅅ아 용 먼저 치라고", feedback_spans=["용 먼저 치라고"] → "정글 용 먼저 치자"
+        (Gemini 에는 {"text": "야 정글 ㅂㅅ아 용 먼저 치라고"} 만 간다. 조각은 결과 검사·예비 규칙에만 쓴다)
     예) "아 정글 ㅂㅅ 왜 안 와", feedback_spans=["왜 안 와"] → "정글 합류 부탁해요"
     예) L1 "아 ㅅㅂ 내가 실수함", profanity_spans=["ㅅㅂ"] → "아 내가 실수함" (로컬 처리, 남는 말이 없으면 None)
-    순서: 입력 검사 → 원문/욕설 제거 본문/피드백 전송 → 생성/출력 검사 → 실패 시 예비 규칙
+    순서: 입력 검사 → 파싱 문장 그대로 전송(닉네임만 코드) → 생성/출력 검사 → 실패 시 예비 규칙
     주의: 3초 제한. 원문/분석을 수정하지 않고, 알려진 닉네임·raw는 전송하지 않는다.
           API 실패·거절·지연 시 안전한 예비 규칙 또는 None. 원문에 없는 내용을 지어내지 않는다.
     관련: ADR-0005, ADR-0017, OPEN-04, SPEC 8장(리라이트 3초)
@@ -439,10 +458,10 @@ def run(req: RewriteRequest) -> Rewrite:
     original = codec.encode(original)
     spans = [codec.encode(span) for span in spans]
     profanity = [codec.encode(word) for word in req.analysis.profanity_spans]
-    span_abusive = any(_still_abusive(span, profanity) for span in spans)
+    span_abusive = any(_still_abusive(span, profanity) or _evasive(span) for span in spans)
     if span_abusive:
-        # 피드백 조각에 깎아내리는 말이 섞여 왔다 ("이 쓰레기 서폿아 시야 좀"). Gemini 가 빼고 다듬게 하고,
-        # 결과는 아래 욕설 검사를 다시 거친다. Gemini 도 못 하면 조각을 그대로 보이지 않고 숨긴다.
+        # 피드백 조각에 깎아내리는 말이 섞여 왔다 ("이 쓰레기 서폿아 시야 좀"). Gemini 결과만 쓰고,
+        # Gemini 도 못 하면 조각을 그대로 보이지 않고 숨긴다.
         _LOG.info("[입력 검사] 선택된 피드백에 욕설·비하어가 섞임 — 다듬은 결과만 쓰고 조각 그대로 표시는 하지 않음")
     config = backend.options()
     mode = config["LLM_BACKEND"]
@@ -462,22 +481,15 @@ def run(req: RewriteRequest) -> Rewrite:
     if re.search(r"왜\s*안\s*와", source):
         source += " " + " ".join(role for role in _ROLES if role in original)
     if mode == "api":
-        cleaned = original
-        for word in sorted(profanity, key=len, reverse=True):
-            if word:
-                cleaned = cleaned.replace(word, "")
-        cleaned = " ".join(cleaned.split())
-        prompt = _build_prompt(original, cleaned, spans)
+        # 파싱된 문장을 그대로 보낸다 (닉네임만 코드로). 욕설을 미리 지우면 "ㅂ1신"처럼 사전에 없는 우회어나
+        # 낱말 일부만 남은 부스러기가 들어가고, 고른 조각만 보내면 조각 밖의 피드백이 빠진다.
+        prompt = _build_prompt(original)
         # 요청마다 코드는 달라도 같은 문맥의 검증된 결과는 로컬에서 다시 치환해 재사용할 수 있다.
-        raw_cleaned = raw_original
-        for word in sorted(req.analysis.profanity_spans, key=len, reverse=True):
-            if word:
-                raw_cleaned = raw_cleaned.replace(word, "")
         cache_key = _cache_key(
-            _build_prompt(raw_original, " ".join(raw_cleaned.split()), raw_spans),
+            _build_prompt(raw_original),
             names,
             req.analysis.profanity_spans,
-            {**config, "_champions": "|".join(champions)},
+            {**config, "_champions": "|".join(champions), "_spans": "|".join(raw_spans)},
         )
         cached = _cached(cache_key)
         generated = codec.encode(cached) if cached is not None else None
@@ -487,6 +499,9 @@ def run(req: RewriteRequest) -> Rewrite:
         else:
             _LOG.info("[캐시] 재사용할 결과 없음 — Gemini 호출")
             generated = backend.generate(prompt, max(0, 2.7 - (time.monotonic() - started)), config)
+        if generated == backend.NO_FEEDBACK:
+            _LOG.info("[최종] null — Gemini 가 남길 피드백이 없다고 판단 (%.3f초)", time.monotonic() - started)
+            return empty
         if generated is not None:
             clean = _clean_output(generated)
             _LOG.info("[초안] %s", preview(generated, secrets=secrets, names=names))
@@ -516,7 +531,13 @@ def run(req: RewriteRequest) -> Rewrite:
     # 다듬지 못했어도 피드백 조각 자체는 욕설이 없고(위에서 확인) 원문에 있던 말이다. 숨기지 않고 그대로 보여 준다.
     # 숨기면 "욕설에 섞인 게임 피드백만 남긴다"는 기능이 Gemini 응답 하나에 좌우된다.
     plain = " ".join(spans)
-    if plain.strip() and not span_abusive and not _still_abusive(plain, profanity) and len(plain) <= 180:
+    if (
+        plain.strip()
+        and not span_abusive
+        and not _evasive(plain)
+        and not _still_abusive(plain, profanity)
+        and len(plain) <= 180
+    ):
         _LOG.info("[최종] backend=rule — 다듬지 못해 피드백 조각을 그대로 사용 (%.3f초)", time.monotonic() - started)
         return Rewrite(msg_id=req.message.id, rewritten=codec.restore(plain), backend="rule")
     _LOG.info("[최종] null — 규칙에 없는 표현 또는 안전한 변환 불가 (%.3f초)", time.monotonic() - started)
