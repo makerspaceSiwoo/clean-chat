@@ -15,7 +15,7 @@ import re
 from itertools import permutations
 
 from clean_chat.core.schemas import Analysis, AnalyzeRequest, ChatMessage, HarmType, Level, Player
-from clean_chat.modules.analyze import lexicon, model
+from clean_chat.modules.analyze import evasion, lexicon, model
 from clean_chat.modules.analyze.champions import AMBIGUOUS, CHAMPION_ROLES, canonical, names_of, roles_of
 
 logger = logging.getLogger(__name__)
@@ -48,11 +48,12 @@ def run(req: AnalyzeRequest) -> Analysis:
           profanity_spans·feedback_spans 는 message.text(원문)에 있는 그대로의 조각이어야 한다.
     관련: SPEC 4장, ADR-0005, docs/LABELING_GUIDE.md
     """
-    msg = req.message
     try:
+        # parse 가 풀지 못한 우회 표기("시ㅣㅣ발", "병ㅅㅣㄴ아")를 판단 직전에 한 번 더 푼다. 원문(text)은 그대로
+        msg, history = _unmasked(req.message), [_unmasked(h) for h in req.history]
         scores = _predict_harm(msg.text_norm)
-        target = _guess_target(msg, req.history, req.players)
-        if (context := _threat_in_context(msg, req.history, req.players)) is not None:
+        target = _guess_target(msg, history, req.players)
+        if (context := _threat_in_context(msg, history, req.players)) is not None:
             # "너 진짜 죽인다" 는 문장만으로는 게임 안의 말일 수 있다. 바로 앞에서 누군가를 공격하던 화자가 했으면 협박
             scores[HarmType.THREAT.value] = _RULE_SCORE
             attacked, interrupted = context
@@ -76,8 +77,13 @@ def run(req: AnalyzeRequest) -> Analysis:
             model_version=_model_version(),
         )
     except Exception:  # 앱을 멈추지 않는다: 판단 못 하면 정상(L0)으로 돌려준다
-        logger.exception("analyze 실패 (msg_id=%s) → L0 으로 돌려줌", msg.id)
-        return Analysis(msg_id=msg.id, level=Level.L0_CLEAN, model_version=_model_version())
+        logger.exception("analyze 실패 (msg_id=%s) → L0 으로 돌려줌", req.message.id)
+        return Analysis(msg_id=req.message.id, level=Level.L0_CLEAN, model_version=_model_version())
+
+
+def _unmasked(message: ChatMessage) -> ChatMessage:
+    norm = evasion.unmask(message.text_norm)
+    return message if norm == message.text_norm else message.model_copy(update={"text_norm": norm})
 
 
 def _predict_harm(text_norm: str) -> dict[str, float]:
@@ -101,7 +107,9 @@ def _predict_harm(text_norm: str) -> dict[str, float]:
 def _rule_scores(text_norm: str) -> dict[str, float]:
     """사전 규칙만으로 낸 점수. 걸린 유형만 들어 있다."""
     checks = {
-        HarmType.PROFANITY: any(w in text_norm for w in lexicon.PROFANITY),
+        # 게임 자체 비속어 필터가 가린 낱말("*들이냐", "내가 **이다")도 욕설이다. 무슨 말인지는 몰라도 게임이 욕으로 봤다
+        HarmType.PROFANITY: any(w in text_norm for w in lexicon.PROFANITY)
+        or bool(lexicon.GAME_MASKED.search(text_norm)),
         HarmType.FAMILY_INSULT: any(w in text_norm for w in lexicon.FAMILY_INSULT),
         HarmType.SEXUAL_HARASSMENT: any(w in text_norm for w in lexicon.SEXUAL),
         HarmType.BLAME: bool(lexicon.BLAME.search(text_norm)) or _kill_talk(text_norm),
@@ -338,10 +346,12 @@ def _find_profanity(message: ChatMessage) -> list[str]:
     # 2) 원문에 그대로 있는 낱말
     for word in _MASKABLE:
         found += _find_all(re.escape(word), text)
-    # 3) 정규화 뒤에만 보이는 낱말 ("시1발" → "시발"): 글자 사이에 낀 숫자·기호를 허용해 원문에서 찾는다
+    # 3) 정규화 뒤에만 보이는 낱말 ("시1발", "시ㅣㅣ발" → "시발"): 글자 사이에 낀 숫자·기호·ㅣ 를 허용해 원문에서 찾는다
     for word in _MASKABLE:
         if word in message.text_norm and word not in text:
-            found += _find_all(r"[\d\W_]{0,3}".join(map(re.escape, word)), text)
+            found += _find_all(r"[\d\W_ㅣlI]{0,3}".join(map(re.escape, word)), text)
+    # 게임 필터가 가린 자리 ("*1*들이야" → "*1*")
+    found += _find_all(lexicon.GAME_MASKED.pattern, text)
     # 4) 그래도 못 찾은 낱말 ("ㅅ1ㅂ" → "시발"): 원문과 정규화 문장을 낱말끼리 맞대어, 바뀐 낱말에서 찾는다
     found += _changed_word_spans(text, message.text_norm, found)
     spans: list[str] = []

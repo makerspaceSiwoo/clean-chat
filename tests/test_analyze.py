@@ -878,3 +878,87 @@ def test_judge_kill_word_needs_earlier_attack(monkeypatch):
     after = [_chat(0, 0, "불꽃남자", "서폿 병신아 뭐하냐"), _chat(1, 30, "불꽃남자", "너 진짜 죽인다")]
     who = judge.judge(judge.JudgeRequest(messages=after, players=ROSTER, my_name="나")).speakers[0]
     assert who.complaint_candidate and "threat" in [t.value for t in who.harm_types]
+
+
+# ── 실측 게임에서 놓친 말 (2026-11-29): 우회 표기·게임 필터 가림·협박·피드백 ─────────────────────────
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("탑 병ㅅㅣㄴ아", "탑 병신아"),  # 낱자로 풀어 쓴 글자를 합친다
+        ("시ㅣㅣ발 원딜", "시발 원딜"),  # 글자 사이에 끼운 모음 ㅣ
+        ("지ㅣㅣ랄 하지 말고", "지랄 하지 말고"),
+        ("능1지 문제 있냐", "능지 문제 있냐"),
+        ("ㅋㅋㅋ ㅅㅂ", "ㅋㅋㅋ ㅅㅂ"),  # 초성만 이어진 말은 그대로
+        ("용 3분 뒤에 나와", "용 3분 뒤에 나와"),  # 수치는 그대로
+        ("원딜 1코어 나오면", "원딜 1코어 나오면"),  # 띄어 쓴 숫자는 끼운 글자가 아니다
+    ],
+)
+def test_unmask_evasion_spelling(text, expected):
+    from clean_chat.modules.analyze.evasion import unmask
+
+    assert unmask(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "span"),
+    [
+        ("시ㅣㅣ발 원딜 3코어 나오면 바론 치자", "시ㅣㅣ발"),  # 실측: L0 으로 그대로 보였다
+        ("지ㅣㅣ랄 하지 말고 미드 와드 박아", "지ㅣㅣ랄"),  # 실측: 욕설 조각을 못 찾았다
+        ("탑 너 땜에 짐 병ㅅㅣㄴ아 2코어 나오면 싸우자", "병ㅅㅣㄴ"),
+    ],
+)
+def test_vowel_filler_and_spelled_out_profanity_is_found_in_original(text, span):
+    out = impl.run(_req(text))
+    assert int(out.level) >= 1 and "profanity" in [t.value for t in out.harm_types], text
+    assert span in out.profanity_spans
+
+
+@pytest.mark.parametrize(
+    ("text", "feedback"),
+    [
+        ("탑 너 땜에 짐 병ㅅㅣㄴ아 2코어 나오면 싸우자", "2코어 나오면 싸우자"),
+        ("능1지 문제 있냐 원딜 뒤에 있어", "뒤에 있어"),
+        ("야 원딜 시발 뒤로 빠지라고", "뒤로 빠지라고"),
+    ],
+)
+def test_feedback_after_insult_is_not_lost(text, feedback):
+    """피드백이 있다고 알려야 rewrite 가 불린다. 못 찾으면 피드백까지 통째로 숨겨진다."""
+    out = impl.run(_req(text))
+    assert int(out.level) == 2 and feedback in out.feedback_spans, (text, out)
+
+
+def test_brain_insult_is_blame():
+    out = impl.run(_req("능1지 문제 있냐 원딜 뒤에 있어"))
+    assert "blame" in [t.value for t in out.harm_types]
+
+
+@pytest.mark.parametrize(("text", "span"), [("*들이냐", "*"), ("*1*들이야", "*1*"), ("내가 **이다", "**")])
+def test_word_masked_by_game_filter_is_profanity(text, span):
+    """게임 자체 비속어 필터가 가린 자리. 무슨 말인지는 몰라도 게임이 욕으로 봤다 → L1."""
+    out = impl.run(_req(text))
+    assert int(out.level) == 1 and out.profanity_spans == [span]
+
+
+@pytest.mark.parametrize("text", ["정글 집 찾아간다 바텀 갱 좀 와", "집 찾으면 죽는다", "니 집 알아냈다"])
+def test_home_threat_is_explicit_even_with_game_words(text):
+    out = impl.run(_req(text))
+    assert int(out.level) == 3 and "threat" in [t.value for t in out.harm_types], text
+
+
+@pytest.mark.parametrize(
+    "text", ["나 집 간다", "집 가고 싶다", "다들 화이팅", "앞으로 잘하자", "3분 뒤에 바론", "ㅋㅋㅋ"]
+)
+def test_new_rules_keep_clean_talk_clean(text):
+    assert int(impl.run(_req(text)).level) == 0, text
+
+
+@pytest.mark.parametrize("text", ["죽이고 싶네", "맞짱 뜨자"])
+def test_kill_wish_and_fight_after_attack_is_threat(text):
+    """실측: "너 어디사냐"·"밤길 조심해라" 사이의 "죽이고 싶네"·"맞짱 뜨자" 가 L0 으로 보였다."""
+    out = _analyze([_chat(0, 0, "불꽃남자", "서폿 병신아 뭐하냐"), _chat(1, 5, "불꽃남자", text)])
+    assert int(out.level) == 3 and "threat" in [t.value for t in out.harm_types], text
+
+
+def test_fight_word_alone_is_not_threat():
+    """앞선 공격이 없으면 "맞짱 뜨자" 는 게임 안의 1대1 일 수 있다."""
+    assert int(_analyze([_chat(0, 0, "불꽃남자", "맞짱 뜨자")]).level) < 3
