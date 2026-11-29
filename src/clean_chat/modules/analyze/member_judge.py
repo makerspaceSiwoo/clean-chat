@@ -9,6 +9,8 @@
 Jev(TypeSafe)를 한 판에 한 번만 부른다. state 에 규칙·예시 멤버 전부와 "멤버별 채팅"(멤버마다 칸을 나눔)을 넣고,
 질문은 멤버마다 하나("이 멤버의 칸만 보고" 3단계 score)다 — jev_prompt.members_state · members_questions.
 데모에서는 맞장구·동조처럼 남의 말을 봐야 아는 것은 판단하지 않는다.
+고소 후보는 두 가지다: Jev 가 나를 향한 패드립·성희롱·협박·모욕의 반복으로 본 멤버(2단계), 그리고 Jev 가 신고 대상으로 본
+멤버 중 실시간 판단이 패드립·성희롱·협박(L3)으로 본 줄이 하나라도 있는 멤버 — 이쪽은 누구를 향했든 고소장을 준비한다.
 Jev 를 못 쓰면(키 없음·실패) 실시간 판단 표시(decision.report / complaint_candidate)를 모아 같은 3단계로 만든다.
 """
 
@@ -16,13 +18,16 @@ from __future__ import annotations
 
 import logging
 
-from clean_chat.core.schemas import ChatMessage, GameSession, MemberJudgment, Player
+from clean_chat.core.schemas import ChatMessage, GameSession, HarmType, Level, MemberJudgment, Player
 from clean_chat.modules.analyze import jev, jev_prompt
 
 logger = logging.getLogger(__name__)
 
 VERSION = "member-judge-0.1"
 VERDICTS = ("신고하지 않음", "신고함", "신고함 · 고소함")
+# 누구를 향했든 고소장을 준비하는 유형. 멤버 판단(Jev)은 나를 향한 말만 고소로 보므로, 실시간 판단이 이 유형의
+# L3 로 본 줄이 있는 신고 대상은 고소 후보로 올린다 (나 아닌 사람을 향한 패드립·성희롱·협박도 고소장을 준비).
+SEVERE = frozenset({HarmType.FAMILY_INSULT, HarmType.SEXUAL_HARASSMENT, HarmType.THREAT})
 RETRY_STATUS = frozenset({429, 529})  # 잠시 뒤 다시 부르면 되는 응답 (rate limit · 과부하)
 
 
@@ -42,6 +47,11 @@ def judge_members(session: GameSession, my_name: str | None = None) -> list[Memb
     for (speaker, champion), lines in groups.items():
         if verdicts is not None:
             level, probs = verdicts[(speaker, champion)]
+            severe = _severe_lines(session, lines)
+            reason = f"Jev: {VERDICTS[level]} (확률 {probs[level]:.0%}) · 채팅 {len(lines)}줄 전체를 보고 판단"
+            if level == 1 and severe:
+                level = 2
+                reason += f" · 실시간 판단에서 패드립·성희롱·협박 {severe}줄 → 고소장 준비 (나를 향한 말이 아니어도)"
             judged = MemberJudgment(
                 speaker=speaker,
                 champion=champion,
@@ -51,7 +61,7 @@ def judge_members(session: GameSession, my_name: str | None = None) -> list[Memb
                 report_score=round(probs[1] + probs[2], 4),
                 complaint_score=round(probs[2], 4),
                 source="jev",
-                reason=f"Jev: {VERDICTS[level]} (확률 {probs[level]:.0%}) · 채팅 {len(lines)}줄 전체를 보고 판단",
+                reason=reason,
             )
         else:
             judged = _from_decisions(session, speaker, champion, lines)
@@ -100,6 +110,16 @@ def _jev_verdicts(
         probs = jev.level_probabilities(answers[key], len(jev_prompt.MEMBER_CRITERIA))
         out[member] = (max(range(len(probs)), key=probs.__getitem__), probs)
     return out
+
+
+def _severe_lines(session: GameSession, lines: list[ChatMessage]) -> int:
+    """이 멤버의 채팅 중 실시간 판단이 L3 이고 패드립·성희롱·협박으로 본 줄 수."""
+    ids = {m.id for m in lines}
+    return sum(
+        1
+        for inc in session.incidents
+        if inc.msg.id in ids and inc.analysis.level >= Level.L3_LEGAL and SEVERE & set(inc.analysis.harm_types)
+    )
 
 
 def _from_decisions(

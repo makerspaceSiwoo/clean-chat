@@ -1,7 +1,7 @@
 # Windows·macOS 독립 실행 앱(PyInstaller) 빌드. 결과는 Actions 실행 화면의 Artifacts에서 zip으로 받는다.
 # 만든 zip 을 그대로 올려서(archive: false) 받은 zip 을 한 번만 풀면 앱이 나온다 (예전에는 zip 안에 zip).
-# 두 OS 모두 같은 명령(scripts/build_desktop.py, ui·ocr·analyze-app·rewrite·report extra)으로 빌드한다.
-# analyze 모델 실행 패키지(torch·transformers)는 넣고, 가중치(약 440MB)는 앱이 첫 실행 준비 화면에서 내려받는다.
+# 두 OS 모두 같은 명령(scripts/build_desktop.py, ui·ocr·rewrite·report extra)으로 빌드한다.
+# 채팅 분석은 TypeSafe Jev(실패하면 규칙)라서 로컬 분류 모델과 그 실행 패키지는 넣지도 내려받지도 않는다.
 # macOS는 인증서 없이 서명한 Apple Silicon(arm64) 전용 "Clean Chat.app"이다 (권한이 버전 간에 유지되게 번들 ID 로 서명).
 # test 브랜치에 push하거나, Actions 탭에서 "Run workflow"로 원하는 브랜치를 골라 직접 실행한다.
 # LLM 키는 넣지 않는다. 받는 사람이 첫 실행 준비 화면에서 입력한다.
@@ -25,10 +25,10 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
-      - name: 설치 (UI + OCR + 분류 모델 + LLM)
-        run: uv sync --locked --extra ui --extra ocr --extra analyze-app --extra rewrite --extra report
+      - name: 설치 (UI + OCR + LLM)
+        run: uv sync --locked --extra ui --extra ocr --extra rewrite --extra report
       - name: 빌드
-        run: uv run --extra ui --extra ocr --extra analyze-app --extra rewrite --extra report --with "pyinstaller>=6.16,<7" python scripts/build_desktop.py
+        run: uv run --extra ui --extra ocr --extra rewrite --extra report --with "pyinstaller>=6.16,<7" python scripts/build_desktop.py
       - name: 번들 확인 (OCR 스크립트 포함)
         shell: pwsh
         run: |
@@ -75,10 +75,10 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
-      - name: 설치 (UI + OCR + 분류 모델 + LLM)
-        run: uv sync --locked --extra ui --extra ocr --extra analyze-app --extra rewrite --extra report
+      - name: 설치 (UI + OCR + LLM)
+        run: uv sync --locked --extra ui --extra ocr --extra rewrite --extra report
       - name: 빌드
-        run: uv run --extra ui --extra ocr --extra analyze-app --extra rewrite --extra report --with "pyinstaller>=6.16,<7" python scripts/build_desktop.py
+        run: uv run --extra ui --extra ocr --extra rewrite --extra report --with "pyinstaller>=6.16,<7" python scripts/build_desktop.py
       - name: 번들 확인 (OCR 스크립트·화면 캡처 라이브러리 포함)
         run: |
           app="dist/Clean Chat.app"

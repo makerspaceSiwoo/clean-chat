@@ -25,8 +25,6 @@ JEV_KEY = "TYPESAFE_API_KEY"  # TypeSafe Jev (analyze 등급 판단)
 USER_ENV_KEYS = (*LLM_ENV_KEYS, JEV_KEY)
 # LLM 설정 파일: 빌드된 앱은 레포 루트가 없으므로 사용자 데이터 폴더, 개발 중에는 레포 루트의 .env
 USER_ENV = STORE / ".env" if getattr(sys, "frozen", False) else ROOT / ".env"
-# analyze 모델 가중치: 빌드된 앱은 첫 실행 때 사용자 데이터 폴더에 받는다 (개발 중에는 레포의 models/).
-MODELS_DIR = STORE / "models" if getattr(sys, "frozen", False) else ROOT / "models"
 
 
 def read_user_env(path: Path) -> dict[str, str]:
@@ -142,9 +140,8 @@ def _write_user_env(path: Path, values: dict[str, str], keys: tuple[str, ...]) -
 
 if getattr(sys, "frozen", False):
     load_user_env(USER_ENV)
-    # 설치 폴더는 읽기 전용일 수 있어, analyze 가 모델을 사용자 데이터 폴더에서 찾게 한다.
-    os.environ.setdefault("CLEAN_CHAT_ANALYZE_MODEL", str(MODELS_DIR / "analyze-classifier"))
-    os.environ.setdefault("CLEAN_CHAT_JUDGE_MODEL", str(MODELS_DIR / "analyze-judge"))
+    # 설치한 앱은 로컬 분류 모델을 쓰지 않는다 (Jev, 실패하면 규칙). analyze 는 앱 안의 models/ 를 찾는데 넣지 않으므로
+    # 모델 없이 돈다. 예전 버전이 사용자 데이터 폴더에 받아 둔 모델(models/)은 불러오지 않는다.
 
 
 class Settings(BaseModel):

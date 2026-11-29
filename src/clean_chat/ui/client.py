@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLineEdit,
@@ -165,6 +166,10 @@ class ClientWindow(QMainWindow):
         self._build_home(home)
         self._build_reports(reports)
         self.editor_layout = complaint
+        # 고소 대상 카드 줄: 이번 게임에서 고소장 초안이 있는 멤버를 모두 보여 주고, 고른 사람의 초안을 아래에서 편집한다
+        self.complaint_picker = QWidget()
+        complaint.addWidget(self.complaint_picker)
+        self.complaint_cards: list[SelectCard] = []
         self.editor = ComplaintEditor()
         complaint.addWidget(self.editor)
         self._build_settings(preferences)
@@ -443,8 +448,9 @@ class ClientWindow(QMainWindow):
         self.result_content = QWidget()
         self.result_layout.addWidget(self.result_content)
         users: dict[str, list[ReportDraft | None]] = {}
-        # 멤버별 판단이 있으면 말한 멤버 전원을 카드로 보여 준다 (고소 → 신고 → 신고 안 함 순). 예전 결과는 신고 대상만
-        members = sorted(result.members if result else [], key=lambda m: -(m.report + m.complaint))
+        # 신고·고소 대상만 카드로 보여 준다 (고소 → 신고 순). 정상 채팅만 한 멤버는 목록에 넣지 않는다
+        everyone = result.members if result else []
+        members = sorted([m for m in everyone if m.report or m.complaint], key=lambda m: -(m.report + m.complaint))
         self.members: dict[str, MemberJudgment] = {member_label(m): m for m in members}
         for name in self.members:
             users[name] = [None, None]
@@ -459,10 +465,10 @@ class ClientWindow(QMainWindow):
             self.result_title.setText("신고 메시지")
         else:
             self.result_meta.setText(f"게임 종료 후 자동으로 열림 · {game_title(result.session_id)}")
-            if self.members:
+            if everyone:
                 reported = sum(m.report for m in members)
                 sued = sum(m.complaint for m in members)
-                self.result_title.setText(f"멤버 {len(members)}명 · 신고 {reported}명 · 고소 후보 {sued}명")
+                self.result_title.setText(f"멤버 {len(everyone)}명 중 신고 {reported}명 · 고소 후보 {sued}명")
             else:
                 self.result_title.setText(f"나에게 욕설한 유저 {len(self.users)}명")
         if not self.users:
@@ -642,7 +648,7 @@ class ClientWindow(QMainWindow):
         body.addWidget(
             label(
                 "채팅의 등급(L0~L3)을 판단합니다. 판단할 채팅 문장과 앞 대화가 TypeSafe 로 전송됩니다. "
-                "비워 두거나 응답이 늦으면 이 PC의 분석 모델과 규칙으로 판단합니다.",
+                "비워 두거나 응답이 늦으면 이 PC의 규칙(욕설 사전)만으로 판단합니다.",
                 "muted",
             )
         )
@@ -905,12 +911,53 @@ class ClientWindow(QMainWindow):
                 self.editor.saved.connect(lambda path: self._saved(draft, path))
                 self.editor.open_pdf.connect(lambda: self.open_pdf(draft))
             self.editor_layout.addWidget(self.editor)
+        self._render_complaint_picker()
         if navigate:
             self.pages.setCurrentIndex(2)
+
+    def _render_complaint_picker(self) -> None:
+        """고소장 탭 위쪽의 고소 대상 카드들 (이번 게임의 고소장 초안마다 1장). 누르면 그 사람의 초안으로 바꾼다."""
+        old = self.complaint_picker
+        self.complaint_picker = QWidget()
+        self.editor_layout.replaceWidget(old, self.complaint_picker)
+        old.hide()
+        old.deleteLater()
+        self.complaint_cards = []
+        result = self.results.get(self.current_result) if self.current_result else None
+        drafts = result.complaints if result else []
+        box = QVBoxLayout(self.complaint_picker)
+        box.setContentsMargins(0, 0, 0, 12)
+        box.setSpacing(8)
+        if not drafts:
+            self.complaint_picker.hide()
+            return
+        box.addWidget(label(f"고소 대상 {len(drafts)}명 · 카드를 눌러 고소장을 고르세요", "caption"))
+        grid = QGridLayout()  # 한 줄에 4장씩 (한 판 최대 9명)
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(10)
+        for index, draft in enumerate(drafts):
+            name = target_label(draft)
+            card_button = SelectCard(f"{name} 고소장 선택")
+            inner = QVBoxLayout(card_button)
+            inner.setContentsMargins(14, 10, 14, 10)
+            inner.setSpacing(2)
+            inner.addWidget(label(draft.speaker, "value"))
+            champion = draft.champion or next((m.champion for m in draft.evidence if m.champion), "")
+            state = "PDF 저장됨" if draft.pdf_path else "초안"
+            detail = f"증거 {len(draft.evidence)}줄 · {state}"
+            inner.addWidget(label(f"{champion} · {detail}" if champion else detail, "caption"))
+            card_button.setChecked(draft is self.editor.draft)
+            card_button.clicked.connect(lambda d=draft: self.open_editor(d, navigate=False))
+            self.complaint_cards.append(card_button)
+            grid.addWidget(card_button, index // 4, index % 4)
+        for column in range(4):
+            grid.setColumnStretch(column, 1)
+        box.addLayout(grid)
 
     def _saved(self, draft: ReportDraft, path: str) -> None:
         draft.pdf_path = path
         self._save_history()
+        self._render_complaint_picker()  # 카드에 "PDF 저장됨" 표시
 
     def open_pdf(self, draft: ReportDraft) -> None:
         path = resolve_repo_path(draft.pdf_path or "")

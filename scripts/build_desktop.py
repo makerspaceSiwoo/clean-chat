@@ -1,11 +1,11 @@
 """현재 OS용 독립 실행 앱을 dist에 만든다.
 
-uv run --extra ui --extra ocr --extra analyze-app --extra rewrite --extra report --with "pyinstaller>=6.16,<7" python scripts/build_desktop.py
-analyze 분류 모델은 ONNX(onnxruntime · tokenizers, analyze-app extra)로 돌린다. torch·transformers(analyze extra)는
-학습용이라 깔려 있어도 넣지 않는다. analyze-app extra 를 빼고 빌드하면 분류 모델 없이 규칙만 쓰는 앱이 된다.
+uv run --extra ui --extra ocr --extra rewrite --extra report --with "pyinstaller>=6.16,<7" python scripts/build_desktop.py
+채팅 분석은 TypeSafe Jev(실패하면 규칙)라서 로컬 분류 모델과 그 실행 패키지(tokenizers · huggingface_hub ·
+torch · transformers)는 깔려 있어도 넣지 않는다. onnxruntime 은 OCR(rapidocr)이 쓰므로 들어간다.
 Gemini 는 표준 라이브러리로 직접 부르므로(core/gemini.py) 따로 묶을 LLM 패키지가 없다.
 설치 파일에는 게임 오버레이로 모듈을 실행하는 메인 앱(clean_chat.desktop)만 넣고, 시뮬레이터는 뺀다.
-analyze 모델 가중치(약 440MB)는 넣지 않는다. 앱이 첫 실행 준비 화면에서 사용자 데이터 폴더에 내려받는다.
+앱은 모델 가중치를 넣지도 내려받지도 않는다 (첫 실행 준비 화면은 소환사명과 API 키만 받는다).
 """
 
 import importlib.util
@@ -17,9 +17,9 @@ from pathlib import Path
 import PyInstaller.__main__
 
 ROOT = Path(__file__).resolve().parents[1]
-# 학습·평가·ONNX 내보내기에만 쓰는 패키지 (analyze extra). 앱은 ONNX 로 추론만 하므로 넣지 않는다.
-# 개발 PC 에서 analyze extra 가 깔린 채로 빌드해도 1GB 가까운 torch 가 들어가지 않게 한다.
-TRAINING_ONLY = ("torch", "transformers", "sklearn", "scipy", "onnx")
+# 로컬 분류 모델의 학습·평가·실행에만 쓰는 패키지 (analyze · analyze-app extra). 앱은 Jev 와 규칙으로 판단하므로 넣지 않는다.
+# 개발 PC 에 이 extra 가 깔린 채로 빌드해도 torch(1GB 가까이)나 tokenizers 가 들어가지 않게 한다.
+TRAINING_ONLY = ("torch", "transformers", "sklearn", "scipy", "onnx", "tokenizers", "huggingface_hub")
 BUNDLE_ID = "com.cleanchat.desktop"  # macOS 가 화면 기록 권한을 이 ID 에 묶는다. 바꾸면 권한을 다시 받아야 한다.
 
 

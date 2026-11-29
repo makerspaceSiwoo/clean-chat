@@ -315,7 +315,7 @@ def single_instance(path: Path) -> bool:
 
 
 def prepare() -> bool:
-    """중복 실행 확인 + 첫 실행 준비(Gemini·Jev API 키 입력, analyze 모델 내려받기). 시작하면 안 되면 False."""
+    """중복 실행 확인 + 첫 실행 준비(소환사명 · Gemini·Jev API 키 입력). 시작하면 안 되면 False."""
     from clean_chat.core import setup
 
     qt = QApplication.instance() or QApplication(sys.argv)
@@ -333,8 +333,8 @@ def prepare() -> bool:
 
         if SetupDialog().exec() != QDialog.Accepted:
             return False
-    # OCR 엔진과 분석 모델을 띄우는 데 몇 초 걸린다. 첫 채팅에서 멈추지 않게 앱을 열자마자 준비한다.
-    threading.Thread(target=setup.prepare_models, daemon=True, name="model-warm-up").start()
+    # OCR 엔진을 띄우는 데 몇 초 걸린다. 첫 채팅에서 멈추지 않게 앱을 열자마자 준비한다.
+    threading.Thread(target=setup.prepare_models, daemon=True, name="ocr-warm-up").start()
     capture_log()
     return True
 
