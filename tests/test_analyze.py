@@ -1169,6 +1169,36 @@ def test_resolve_me_finds_my_champion_from_my_chat():
     assert "누구인지 모름" in jev_prompt.me_profile(None, "나")  # 닉네임·챔피언 모두 모르면 고소 단계 없음
 
 
+def test_member_judge_prepares_complaint_for_severe_lines_toward_anyone(monkeypatch):
+    """Jev 가 신고 대상으로만 본 멤버라도, 실시간 판단이 패드립·성희롱·협박(L3)으로 본 줄이 있으면 고소장을 준비한다.
+
+    나 아닌 사람("정글")을 향한 패드립이어도 고소 후보. Jev 가 신고하지 않음으로 본 멤버는 올리지 않는다.
+    """
+    _jev_on(monkeypatch)
+    session = _session(
+        [
+            _chat(0, 0, "불꽃남자", "정글 니애미"),  # 실시간 L3 (패드립), 나(쓰레쉬)가 아닌 정글을 향함
+            _chat(1, 10, "초코우유", "탑 개못하네 트롤이냐"),  # 실시간 L2 (비난)
+            _chat(2, 20, "밤하늘별", "정글 니애미"),
+        ]
+    )
+    level = {"불꽃남자": [0.05, 0.9, 0.05], "초코우유": [0.05, 0.9, 0.05], "밤하늘별": [0.9, 0.05, 0.05]}
+
+    def fake(state, questions, timeout):
+        cells = state["멤버별 채팅"]
+        out = {}
+        for key in questions:
+            cell = next(k for k in cells if k.startswith(f"{key} = "))
+            out[key] = _score(level[cell.split(" = ")[1].split("(")[0]])
+        return out
+
+    monkeypatch.setattr(jev, "decide", fake)
+    got = {m.speaker: (m.report, m.complaint) for m in member_judge.judge_members(session, "나")}
+    assert got == {"불꽃남자": (True, True), "초코우유": (True, False), "밤하늘별": (False, False)}
+    flame = next(m for m in member_judge.judge_members(session, "나") if m.speaker == "불꽃남자")
+    assert "나를 향한 말이 아니어도" in flame.reason
+
+
 def test_member_judge_falls_back_to_realtime_decisions(monkeypatch):
     session = _session([_chat(0, 0, "불꽃남자", "서폿 니애미"), _chat(1, 10, "밤하늘별", "다들 화이팅")])
     members = member_judge.judge_members(session, "나")  # Jev 꺼짐 (autouse)

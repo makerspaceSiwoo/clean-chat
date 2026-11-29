@@ -10,10 +10,10 @@
 
 ## 빠른 시작 (Mac / Windows 공통, Node 불필요)
 ```bash
-uv sync --extra ui --extra ocr --extra analyze-app --extra rewrite --extra report   # 앱까지 전부 설치 (처음 한 번, 모델 학습은 --extra analyze 추가)
+uv sync --extra ui --extra ocr --extra rewrite --extra report   # 앱까지 전부 설치 (처음 한 번, 모델 학습은 --extra analyze 추가)
 uv run app                  # 클라이언트 창 열기 (macOS·Windows). 처음에는 준비 화면이 먼저 뜹니다
 uv run app --demo           # 저장된 시나리오 재생 (게임 없이 흐름 확인)
-uv run app --check          # 설치 점검: 필요한 패키지와 분류 모델을 불러 봅니다
+uv run app --check          # 설치 점검: 필요한 패키지·API 키·화면 기록 권한을 확인합니다
 
 uv sync                     # 시뮬레이터·테스트만 쓸 때 (모듈이 쓰는 패키지는 --extra <모듈> 로 추가)
 uv run sim                  # 모듈 시뮬레이터 (브라우저가 열림: 입력 | 디버깅 콘솔 | 반환값)
@@ -23,11 +23,12 @@ uv run pytest -q            # 테스트
 ```
 실행 명령은 `sim`, `app` 두 개뿐입니다. 발표 PC(Windows)는 `scripts\run_windows.bat` 더블클릭.
 
-**처음 실행 (준비 화면)** · 앱을 처음 열면 아래 두 가지가 끝나야 시작합니다. 한 번만 하면 됩니다.
-1. **Gemini API 키 입력 (필수)** — 욕설에 섞인 피드백을 순화하고 고소장 초안을 쓰는 데 씁니다. 키가 없으면 순화 결과가 비어 피드백까지 숨겨지므로 반드시 입력합니다. [Google AI Studio](https://aistudio.google.com/apikey)에서 발급하고, 나중에 설정 화면에서 바꿀 수 있습니다. 키는 이 PC에만 저장되고, 순화할 채팅 문장은 Google Gemini 로 전송됩니다.
-2. **채팅 분석 모델 내려받기 (자동, 약 440MB)** — 파인튜닝한 분류 모델(`kcelectra-base-ft-0.5`)을 공개 Hugging Face 저장소에서 받습니다. 로그인은 필요 없고, 끊기면 **다시 시도**로 이어 받습니다. 모델이 있으면 봉인 검증 세트의 등급 정답률이 89.5%, 규칙만 쓰면 56.0%입니다.
+**처음 실행 (준비 화면)** · 앱을 처음 열면 아래 세 가지를 입력해야 시작합니다. 한 번만 하면 됩니다.
+1. **내 소환사명 (필수)** — 게임 채팅에 보이는 내 이름입니다(Riot ID 의 `#태그`는 빼고 저장). 어느 채팅이 내 말이고 누가 나를 공격했는지 알아보는 데 쓰며, 고소장 후보는 나를 부른 심한 말에만 만듭니다. 설정 화면에서 바꿀 수 있습니다.
+2. **Gemini API 키 입력 (필수)** — 욕설에 섞인 피드백을 순화하고 고소장 초안을 쓰는 데 씁니다. 키가 없으면 순화 결과가 비어 피드백까지 숨겨지므로 반드시 입력합니다. [Google AI Studio](https://aistudio.google.com/apikey)에서 발급하고, 나중에 설정 화면에서 바꿀 수 있습니다. 키는 이 PC에만 저장되고, 순화할 채팅 문장은 Google Gemini 로 전송됩니다.
+3. **TypeSafe Jev API 키 입력 (필수)** — 채팅의 등급(L0~L3)과 게임 후 신고·고소를 판단합니다. [TypeSafe 콘솔](https://console.typesafe.ai/settings/keys)에서 발급합니다. 판단할 채팅 문장과 앞 대화가 TypeSafe 로 전송됩니다. Jev 가 실패하거나 늦으면(3초) 이 PC의 규칙(욕설 사전)만으로 판단합니다. 앱은 로컬 분류 모델을 넣지도 내려받지도 않습니다.
 
-저장 위치는 설치 파일이면 사용자 데이터 폴더(Windows `%LOCALAPPDATA%\Clean Chat\`, macOS `~/Library/Application Support/Clean Chat/`), 소스에서 실행하면 레포의 `.env` 와 `models/` 입니다. 소스 실행에서 `analyze` extra 를 빼고 설치하면 모델을 돌릴 수 없어 규칙만으로 판단합니다(준비 화면이 설치 명령을 알려 줍니다). 시뮬레이터에서 모델을 쓰려면 `uv run python -m clean_chat.modules.analyze.weights download` 로 받습니다.
+저장 위치는 설치 파일이면 사용자 데이터 폴더(Windows `%LOCALAPPDATA%\Clean Chat\`, macOS `~/Library/Application Support/Clean Chat/`), 소스에서 실행하면 레포의 `.env` 입니다. 예전 버전이 받아 둔 분류 모델(사용자 데이터 폴더의 `models/`, 약 440MB)은 더 쓰지 않으므로 지워도 됩니다. 로컬 분류 모델은 analyze 모듈의 학습·평가용으로만 남아 있습니다(`uv run python -m clean_chat.modules.analyze.weights download`).
 
 **캡처 미리보기** · 홈의 **읽고 있는 영역 보기**를 켜 두면 오버레이 아래에서 가져온 이미지와 크기가 1초마다 표시됩니다. 표시만 켜고 끄는 것이라 실행 중에도 바꿀 수 있고, 꺼도 채팅은 계속 읽습니다. 위치를 잠그면 미리보기와 상관없이 항상 OCR로 읽습니다. macOS 14 이상에서 화면 기록 권한이 필요합니다. 오디오를 캡처하거나 저장하지 않습니다.
 
@@ -47,9 +48,9 @@ macOS에서 처음 위치를 잠글 때 화면 기록을 허용한 뒤 시스템
 
 신고·고소 대상은 **닉네임 + 챔피언**으로 구분합니다. 닉네임이 같아도 챔피언이 다르면 다른 사람으로 나누고, OCR이 같은 사람의 닉네임을 조금 다르게 읽으면(같은 챔피언, 거의 같은 닉네임) 한 사람으로 모읍니다.
 
-**독립 앱 빌드** · 각 OS에서 `uv run --extra ui --extra ocr --extra analyze-app --extra rewrite --extra report --with "pyinstaller>=6.16,<7" python scripts/build_desktop.py`를 실행합니다. 설치 파일에는 게임 오버레이로 모듈을 실행하는 메인 앱만 들어가고 시뮬레이터는 빠집니다. 분류 모델을 돌리는 패키지(torch·transformers)가 들어가서 macOS 앱은 약 1.6GB입니다. 모델 가중치와 Gemini API 키는 넣지 않고, 받는 사람이 첫 실행 준비 화면에서 내려받고 입력합니다. `analyze` extra를 빼고 빌드하면 규칙만 쓰는 작은 앱이 되고, rewrite·report extra를 빼면 LLM 없이 로컬 규칙만 씁니다. 모델은 rewrite·report가 각자 기본 모델(`gemini/gemini-3.1-flash-lite`)을 쓰고, `LLM_MODEL`을 설정하면 그 값이 우선합니다. macOS 결과는 `dist/Clean Chat.app`(번들 ID `com.cleanchat.desktop`)입니다. 인증서 없이 빌드해도 화면 기록 권한을 번들 ID 에 묶도록 서명하므로, 한 번 허용하면 다음 버전에도 같은 권한이 적용됩니다(이전에는 빌드할 때마다 다른 앱으로 인식돼 다시 허용해야 했습니다). `CLEAN_CHAT_CODESIGN_IDENTITY`에 코드 서명 인증서를 지정하면 그 인증서로 서명합니다. 예전 이름 `Clean Chat Preview` 로 허용해 둔 항목은 화면 기록 설정 목록에서 지우면 됩니다. Windows 결과는 `dist/Clean Chat/Clean Chat.exe`이고, 같은 폴더의 라이브러리도 함께 배포합니다. 빌드한 앱은 `--check` 인자로 필요한 패키지가 모두 들어갔는지 점검할 수 있습니다. GitHub Actions의 `build-desktop`(Actions 탭에서 수동 실행 또는 `test` 브랜치 push)이 두 OS의 설치 파일을 만들어 Artifacts에 올립니다.
+**독립 앱 빌드** · 각 OS에서 `uv run --extra ui --extra ocr --extra rewrite --extra report --with "pyinstaller>=6.16,<7" python scripts/build_desktop.py`를 실행합니다. 설치 파일에는 게임 오버레이로 모듈을 실행하는 메인 앱만 들어가고 시뮬레이터는 빠집니다. 채팅 분석은 TypeSafe Jev(실패하면 규칙)라서 분류 모델과 그 실행 패키지(torch·transformers·tokenizers)는 넣지 않습니다. 소환사명과 API 키(Gemini · Jev)도 넣지 않고, 받는 사람이 첫 실행 준비 화면에서 입력합니다. rewrite·report extra를 빼면 LLM 없이 로컬 규칙만 씁니다. 모델은 rewrite·report가 각자 기본 모델(`gemini/gemini-3.1-flash-lite`)을 쓰고, `LLM_MODEL`을 설정하면 그 값이 우선합니다. macOS 결과는 `dist/Clean Chat.app`(번들 ID `com.cleanchat.desktop`)입니다. 인증서 없이 빌드해도 화면 기록 권한을 번들 ID 에 묶도록 서명하므로, 한 번 허용하면 다음 버전에도 같은 권한이 적용됩니다(이전에는 빌드할 때마다 다른 앱으로 인식돼 다시 허용해야 했습니다). `CLEAN_CHAT_CODESIGN_IDENTITY`에 코드 서명 인증서를 지정하면 그 인증서로 서명합니다. 예전 이름 `Clean Chat Preview` 로 허용해 둔 항목은 화면 기록 설정 목록에서 지우면 됩니다. Windows 결과는 `dist/Clean Chat/Clean Chat.exe`이고, 같은 폴더의 라이브러리도 함께 배포합니다. 빌드한 앱은 `--check` 인자로 필요한 패키지가 모두 들어갔는지 점검할 수 있습니다. GitHub Actions의 `build-desktop`(Actions 탭에서 수동 실행 또는 `test` 브랜치 push)이 두 OS의 설치 파일을 만들어 Artifacts에 올립니다.
 
-> **모듈 5개가 모두 구현돼 있습니다.** ① ocr(RapidOCR) · ② parse · ③ analyze(규칙 + 파인튜닝 분류 모델) · ④ rewrite(Gemini + 예비 규칙) · ⑤ report(신고 문구 · 고소장 초안). Mock 은 없고(ADR-0017), 각 모듈은 `src/clean_chat/modules/<모듈>/impl.py` 의 `run()` 하나입니다.
+> **모듈 5개가 모두 구현돼 있습니다.** ① ocr(RapidOCR) · ② parse · ③ analyze(TypeSafe Jev + 예비 규칙) · ④ rewrite(Gemini + 예비 규칙) · ⑤ report(신고 문구 · 고소장 초안). Mock 은 없고(ADR-0017), 각 모듈은 `src/clean_chat/modules/<모듈>/impl.py` 의 `run()` 하나입니다.
 > 5명이 한 폴더씩 맡고, 나머지(흐름 연결·정책표·화면·시뮬레이터)는 구성(리드)입니다. 자세히: [docs/MODULES.md](docs/MODULES.md)
 
 ## 레포 구조

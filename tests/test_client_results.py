@@ -7,11 +7,11 @@ import pytest
 
 pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtWidgets import QApplication, QFileDialog, QPushButton  # noqa: E402
+from PySide6.QtWidgets import QApplication, QFileDialog, QLabel, QPushButton  # noqa: E402
 
 from clean_chat.core.charges import ChargeId  # noqa: E402
 from clean_chat.core.schemas import ChatMessage, MemberJudgment, PostGameResult, ReportDraft  # noqa: E402
-from clean_chat.ui.client import ClientWindow  # noqa: E402
+from clean_chat.ui.client import ClientWindow, target_label  # noqa: E402
 from helpers import fixture_pairs  # noqa: E402
 
 
@@ -56,6 +56,28 @@ def test_report_page_lists_users_copies_message_and_links_complaint() -> None:
     client.close()
 
 
+def test_complaint_tab_lets_you_pick_each_member() -> None:
+    """고소장 탭 위쪽에 고소 대상 카드가 사람마다 1장. 누르면 그 사람의 고소장 초안으로 바뀐다."""
+    qt = QApplication.instance() or QApplication([])
+    items = drafts()
+    second = items[-1].model_copy(update={"speaker": "밤하늘별", "champion": "가렌"})
+    result = PostGameResult(session_id="20251112-130000", reports=items[:-1], complaints=[items[-1], second])
+    client = ClientWindow()
+    client.show()
+    client.show_result(result)
+    qt.processEvents()
+    cards = client.complaint_cards
+    expected = [f"{target_label(d)} 고소장 선택" for d in (items[-1], second)]
+    assert [c.accessibleName() for c in cards] == expected
+    assert client.editor.draft is items[-1] and cards[0].isChecked() and not cards[1].isChecked()
+    cards[1].click()
+    qt.processEvents()
+    assert client.editor.draft is second
+    assert not client.complaint_cards[0].isChecked() and client.complaint_cards[1].isChecked()
+    assert client.pages.currentIndex() == 1  # 카드를 눌러도 화면은 그대로 (고소장 탭에서 누르면 고소장 탭)
+    client.close()
+
+
 def _msg(i: int, speaker: str, text: str) -> ChatMessage:
     return ChatMessage(
         id=f"M{i}", ts=1762920000.0 + i, source="ocr", channel="team", speaker=speaker,
@@ -63,8 +85,8 @@ def _msg(i: int, speaker: str, text: str) -> ChatMessage:
     )  # fmt: skip
 
 
-def test_result_page_shows_every_member_with_full_chat() -> None:
-    """멤버별 판단이 있으면 말한 멤버 전원을 카드로: 고소 → 신고 → 신고 안 함. 전체 채팅에 증거 줄 ▶."""
+def test_result_page_shows_only_report_targets_with_full_chat() -> None:
+    """신고·고소 대상 멤버만 카드로 (정상 채팅만 한 멤버는 없다). 전체 채팅에 증거 줄 ▶."""
     qt = QApplication.instance() or QApplication([])
     flame = [_msg(1, "불꽃남자", "정글 뭐하냐"), _msg(2, "불꽃남자", "서폿 ㅂㅅ아")]
     calm = [_msg(3, "밤하늘별", "다들 화이팅")]
@@ -86,16 +108,29 @@ def test_result_page_shows_every_member_with_full_chat() -> None:
     client.show()
     client.show_result(PostGameResult(session_id="20251112-130000", members=members, reports=[report]))
     qt.processEvents()
-    assert client.result_title.text() == "멤버 2명 · 신고 1명 · 고소 후보 0명"
+    assert client.result_title.text() == "멤버 2명 중 신고 1명 · 고소 후보 0명"
     cards = client.user_cards
-    assert [b.accessibleName() for b in cards] == ["불꽃남자 (징크스) 신고 대상 선택", "밤하늘별 (가렌) 신고 대상 선택"]
+    assert [b.accessibleName() for b in cards] == ["불꽃남자 (징크스) 신고 대상 선택"]  # 밤하늘별(정상)은 없다
     log = client.raw_log.text().splitlines()
     assert len(log) == 2 and log[1].startswith("▶ ") and "서폿 ㅂㅅ아" in log[1] and not log[0].startswith("▶")
     assert client.verdict.text() == "Jev: 신고함" and client.message.toPlainText() == "신고 문구"
     assert client.btn_copy.isEnabled() and not client.btn_complaint.isVisible()
-    cards[1].click()
-    assert "다들 화이팅" in client.raw_log.text() and client.message.toPlainText() == "신고할 내용이 없습니다."
-    assert not client.btn_copy.isEnabled()
+    client.close()
+
+
+def test_result_page_with_only_clean_members_shows_nothing_to_report() -> None:
+    qt = QApplication.instance() or QApplication([])
+    calm = MemberJudgment(
+        speaker="밤하늘별", champion="가렌", messages=[_msg(3, "밤하늘별", "다들 화이팅")], source="jev"
+    )
+    client = ClientWindow()
+    client.show_result(PostGameResult(session_id="20251112-130000", members=[calm]))
+    qt.processEvents()
+    assert (
+        not getattr(client, "user_cards", [])
+        and "신고할 채팅이 없습니다" in client.result_content.findChild(QLabel).text()
+    )
+    assert client.result_title.text() == "멤버 1명 중 신고 0명 · 고소 후보 0명" and not client.complaint_cards
     client.close()
 
 

@@ -16,7 +16,8 @@ from clean_chat.core.platform import use_utf8_console
 SCENARIO = FIXTURES / "scenario"
 
 
-CHECK_PACKAGES = ("PySide6", "PIL", "numpy", "rapidocr", "onnxruntime", "tokenizers", "huggingface_hub")
+# onnxruntime 은 OCR(rapidocr)이 쓴다. certifi 는 Jev · Gemini 를 HTTPS 로 부를 때 쓴다. 채팅 분석 모델은 앱에 없다.
+CHECK_PACKAGES = ("PySide6", "PIL", "numpy", "rapidocr", "onnxruntime", "certifi")
 
 
 ARGS = ("--demo", "--check")
@@ -55,7 +56,7 @@ def unexpected_args(args: list[str]) -> list[str]:
 
 
 def check() -> int:
-    """`--check` — 화면 없이 앱이 쓰는 패키지를 불러 보고, analyze 모델이 있으면 불러온다. 문제가 있으면 1.
+    """`--check` — 화면 없이 앱이 쓰는 패키지를 불러 보고, 키와 권한을 확인한다. 문제가 있으면 1.
 
     결과는 화면에 찍고 사용자 데이터 폴더의 logs/check.txt 에도 남긴다. Finder 나 `open` 으로 실행하면
     출력이 보이지 않고, 화면 기록 권한은 앱을 직접 실행했을 때의 값이 진짜이기 때문이다.
@@ -79,10 +80,7 @@ def check() -> int:
         from clean_chat.ui.window_bounds import capture_allowed
 
         lines.append(f"화면 기록 권한: {'있음' if capture_allowed(request=False) else '없음 (위치를 잠글 때 요청)'}")
-    if "onnxruntime" not in failed and "tokenizers" not in failed and setup.models_ready():
-        lines.append(f"analyze 모델: {setup.warm_up() or '불러오지 못함'}")
-    else:
-        lines.append("analyze 모델: 없음 (첫 실행 준비 화면에서 내려받음)")
+    lines.append(f"채팅 판단: {'Jev (실패하면 규칙)' if setup.jev_key_ready() else '규칙만 (Jev 키 없음)'}")
     print("\n".join(lines))
     try:
         folder = settings.store_dir / "logs"
