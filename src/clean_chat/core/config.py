@@ -58,6 +58,19 @@ def current_llm_key(path: Path, environ: Mapping[str, str] | None = None) -> str
     return values.get("GEMINI_API_KEY") or values.get("LLM_API_KEY", "")
 
 
+DEFAULT_NAME = "나"  # 내 소환사명을 입력하지 않았을 때의 기본값 (이 값이면 실제 게임에서 나를 찾지 못한다)
+
+
+def clean_name(raw: str) -> str:
+    """입력한 소환사명 → 채팅에 보이는 이름. Riot ID 의 `#태그` 는 뗀다. 예) ` 밤하늘별#KR1 ` → `밤하늘별`"""
+    return " ".join(raw.split("#", 1)[0].split())
+
+
+def name_ready(name: str) -> bool:
+    """실제 게임에서 나를 찾을 수 있는 이름인가 (비어 있거나 기본값 "나" 가 아님)."""
+    return bool(name) and name != DEFAULT_NAME
+
+
 def current_jev_key(path: Path, environ: Mapping[str, str] | None = None) -> str:
     """지금 적용되는 TypeSafe Jev API 키. 환경 변수가 있으면 파일보다 우선한다."""
     environ = os.environ if environ is None else environ
@@ -135,7 +148,7 @@ if getattr(sys, "frozen", False):
 
 
 class Settings(BaseModel):
-    my_name: str = "나"  # 내 소환사명 (클라이언트 설정에서 변경)
+    my_name: str = DEFAULT_NAME  # 내 소환사명 (첫 실행 준비 화면·클라이언트 설정에서 입력)
     filter_strength: Literal["low", "normal", "high"] = "normal"
     llm_backend: str = "none"  # rewrite/report 모듈용: "local" | "api" (OPEN-04)
     store_dir: Path = STORE  # 처리 내역 로컬 저장 (git 제외)

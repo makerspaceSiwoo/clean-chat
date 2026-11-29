@@ -1,5 +1,6 @@
 """클라이언트·오버레이·엔진을 연결한다. 화면 변경은 Qt 이벤트 루프에서 처리한다."""
 
+import os
 import sys
 import threading
 from pathlib import Path
@@ -9,6 +10,8 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QDialog
 
 from clean_chat.core.config import (
+    DEFAULT_NAME,
+    clean_name,
     clear_jev_key,
     clear_llm_settings,
     current_jev_key,
@@ -97,7 +100,7 @@ class App(QObject):
 
     @Slot()
     def save_name(self) -> None:
-        settings.my_name = self.client.my_name.text().strip() or "나"
+        settings.my_name = clean_name(self.client.my_name.text()) or DEFAULT_NAME
         self.preferences.setValue("player/name", settings.my_name)
 
     @Slot(str)
@@ -320,7 +323,12 @@ def prepare() -> bool:
     if not single_instance(settings.store_dir / "app.lock"):
         print("Clean Chat 이 이미 실행 중입니다.", file=sys.stderr)
         return False
-    if setup.needed():
+    from clean_chat.core.config import name_ready
+    from clean_chat.ui.setup import saved_name
+
+    # 소환사명이 없으면 실제 게임에서 나를 찾지 못한다 (고소 후보는 나를 향한 말에만) → 준비 화면에서 받는다
+    need_name = not name_ready(saved_name()) and not os.environ.get(setup.SKIP_ENV)
+    if setup.needed() or need_name:
         from clean_chat.ui.setup import SetupDialog
 
         if SetupDialog().exec() != QDialog.Accepted:

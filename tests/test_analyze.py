@@ -1121,6 +1121,54 @@ def test_member_judge_asks_jev_once_with_each_member_alone(monkeypatch):
     assert members[0].complaint_score == 0.9 and members[0].report_score == 0.98
 
 
+def test_calls_me_marks_lines_that_name_me():
+    """나를 부르는 말(닉네임·챔피언·포지션 낱말)이 낱말 첫머리에 있으면 표시. 상대 팀의 같은 포지션은 뺀다."""
+    words = jev_prompt._my_words(Player(name="밤하늘별", champion="가렌", position="TOP"), "밤하늘별")[0]
+    assert {"밤하늘별", "가렌", "탑"} <= set(words)
+    assert jev_prompt.calls_me("가렌 엄마 없는 애처럼 하네", words)
+    assert jev_prompt.calls_me("밤하늘별 너 신상 턴다", words) and jev_prompt.calls_me("탑텔 타줘", words)
+    assert not jev_prompt.calls_me("상대 탑 점멸 빠짐", words)  # 상대 팀
+    assert not jev_prompt.calls_me("스탑 좀", words) and not jev_prompt.calls_me("정글 니애미", words)
+
+
+def test_member_prompt_complaint_only_toward_me(monkeypatch):
+    """고소 단계 기준에 '나' 가 누구인지 들어가고, 나를 부른 줄에만 [나를 부름] 이 붙는다."""
+    _jev_on(monkeypatch)
+    session = _session(
+        [
+            _chat(0, 0, "불꽃남자", "정글 니애미"),
+            _chat(1, 10, "불꽃남자", "서폿 니애미"),
+            _chat(2, 20, "초코우유", "탑 니애미"),
+        ]
+    )
+    calls = []
+
+    def fake(state, questions, timeout):
+        calls.append((state, questions))
+        return {key: _score([0.1, 0.8, 0.1]) for key in questions}
+
+    monkeypatch.setattr(jev, "decide", fake)
+    member_judge.judge_members(session, "나")
+    state, questions = calls[0]
+    assert (
+        "쓰레쉬" in state["나"] and "서폿" in state["나"] and "'나'" not in state["나"]
+    )  # 기본값 '나' 는 부르는 말이 아님
+    assert all("쓰레쉬" in q["criteria"][2] and "나를 부르며" in q["criteria"][2] for q in questions.values())
+    flame = next(v for k, v in state["멤버별 채팅"].items() if "불꽃남자" in k).splitlines()
+    assert [line.startswith(jev_prompt.CALLS_ME) for line in flame] == [False, True]  # "서폿 니애미" 만 나를 부름
+    choco = next(v for k, v in state["멤버별 채팅"].items() if "초코우유" in k)
+    assert jev_prompt.CALLS_ME not in choco
+    assert "[나를 부름]" in state["판단 기준"] and "고소 단계(2)를 고르지 않는다" in state["판단 기준"]
+
+
+def test_resolve_me_finds_my_champion_from_my_chat():
+    """명단이 없어도(LCU 미구현) 내가 친 채팅의 `닉네임 (챔피언)` 으로 내 챔피언을 안다."""
+    mine = _chat(0, 0, "나", "용 가자").model_copy(update={"speaker": "밤하늘별", "champion": "가렌", "is_me": True})
+    me = jev_prompt.resolve_me([], "밤하늘별", [mine, _chat(1, 5, "불꽃남자", "ㅇㅇ")])
+    assert (me.name, me.champion, me.is_me) == ("밤하늘별", "가렌", True)
+    assert "누구인지 모름" in jev_prompt.me_profile(None, "나")  # 닉네임·챔피언 모두 모르면 고소 단계 없음
+
+
 def test_member_judge_falls_back_to_realtime_decisions(monkeypatch):
     session = _session([_chat(0, 0, "불꽃남자", "서폿 니애미"), _chat(1, 10, "밤하늘별", "다들 화이팅")])
     members = member_judge.judge_members(session, "나")  # Jev 꺼짐 (autouse)

@@ -1,7 +1,9 @@
 """첫 실행 준비(core/setup.py, ui/setup.py): Gemini · TypeSafe Jev API 키 필수 입력과 analyze 모델 내려받기."""
 
 import os
+import tempfile
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -84,15 +86,20 @@ def test_installed_app_removes_old_torch_weights(tmp_path, monkeypatch):
     assert sorted(p.name for p in folder.iterdir()) == sorted(weights.FILES)
 
 
-def _dialog(ops):
+def _dialog(ops, name: str | None = "밤하늘별"):
+    """준비 화면. 소환사명은 임시 설정 파일에 둔다 (실제 PC 의 설정을 건드리지 않게). name=None 이면 이름 없음."""
     pytest.importorskip("PySide6")
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QApplication
 
-    from clean_chat.ui.setup import SetupDialog
+    from clean_chat.ui.setup import NAME_KEY, SetupDialog
 
     qt = QApplication.instance() or QApplication([])
-    return qt, SetupDialog(ops)
+    prefs = QSettings(str(Path(tempfile.mkdtemp()) / "prefs.ini"), QSettings.Format.IniFormat)
+    if name:
+        prefs.setValue(NAME_KEY, name)
+    return qt, SetupDialog(ops, prefs=prefs)
 
 
 def _ops(**changes):
@@ -127,6 +134,30 @@ def test_dialog_requires_key_before_start(no_llm_key):
     assert current_jev_key(no_llm_key) == "ts_test-key-7890"
     saved = no_llm_key.read_text(encoding="utf-8")
     assert "test-key-123456" in saved and f"{JEV_KEY}=ts_test-key-7890" in saved
+
+
+def test_dialog_requires_my_name(no_llm_key, monkeypatch):
+    """소환사명이 없으면 시작할 수 없다. Riot ID 의 #태그는 떼고, 기본값 '나' 는 받지 않는다."""
+    from clean_chat.ui.setup import NAME_KEY
+
+    monkeypatch.setattr(settings, "my_name", settings.my_name)  # 테스트가 끝나면 되돌린다
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key-123456")
+    monkeypatch.setenv(JEV_KEY, "ts_test-key-7890")
+    _qt, dialog = _dialog(_ops(), name=None)
+    assert dialog.name.text() == "" and not dialog.btn_start.isEnabled()
+    dialog.name.setText("나")
+    assert not dialog.btn_start.isEnabled() and "쓸 수 없습니다" in dialog.name_status.text()
+    dialog.name.setText(" 밤하늘별#KR1 ")
+    assert dialog.btn_start.isEnabled() and "'밤하늘별'" in dialog.name_status.text()
+    dialog.btn_start.click()
+    assert dialog.result() and dialog.prefs.value(NAME_KEY) == "밤하늘별" and settings.my_name == "밤하늘별"
+
+
+def test_clean_name_drops_riot_tag():
+    from clean_chat.core.config import clean_name, name_ready
+
+    assert clean_name(" 밤하늘별#KR1 ") == "밤하늘별" and clean_name("달빛  고양이") == "달빛 고양이"
+    assert not name_ready("") and not name_ready("나") and name_ready("밤하늘별")
 
 
 def test_dialog_uses_saved_keys(no_llm_key, monkeypatch):

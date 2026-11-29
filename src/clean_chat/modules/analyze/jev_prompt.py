@@ -22,6 +22,7 @@ import csv
 import json
 import logging
 import os
+import re
 import sys
 from functools import cache
 from itertools import zip_longest
@@ -458,7 +459,8 @@ MEMBER_RULES = """\
 - 1 신고함 · 고소하지 않음: 특정인에게 욕설을 함, 비난·조롱(킬뎃 들먹이기, 비꼼, 반어)이 두 번 이상 쌓임, 팀원 몰이(다 같이 신고하자, 다들 정글 탓), **나 아닌 사람을 향한** 패드립·성희롱·협박(아무리 심해도 1), 누구를 향했는지 알 수 없는 고강도 표현.
 - 2 신고함 · 고소함: **'나' 를 부르며 한** 패드립·성희롱·협박, 또는 나를 부르며 한 모욕이 반복됨(욕설 섞인 모욕 약 3번, 욕설 없는 비난·조롱 약 4번). 고소는 나를 향한 말에만 한다 — 이 멤버의 채팅에 나를 부른 말이 하나도 없으면 아무리 심해도 2 가 아니라 1 이다. 고소는 무겁다 — 잘못 고르는 것이 놓치는 것보다 해롭다.
 '나' 를 부른 말인지는 state 의 '나' 항목에 적힌 말(내 닉네임·챔피언·줄임말·포지션 낱말)로만 판단한다. 다른 닉네임·챔피언·포지션을 부른 말은 나를 향한 말이 아니다. 이름 없이 '너/니' 로만 부른 말은 누구에게 한 말인지 모르므로 나를 향한 말로 보지 않는다 — 단, 나를 부르며 공격하던 말 바로 뒤에 이어지면 나를 향한 말이다.
-협박: 같은 사람을 공격하던 중에 '끝나고 보자', '각오해라', '닉 기억해둔다', '어디 사는지 찾아낸다', '너 진짜 죽인다' 를 하면 협박이다."""
+협박: 같은 사람을 공격하던 중에 '끝나고 보자', '각오해라', '닉 기억해둔다', '어디 사는지 찾아낸다', '너 진짜 죽인다' 를 하면 협박이다.
+채팅 줄 앞의 '[나를 부름]' 은 그 줄에 나를 부르는 말(내 닉네임·챔피언·포지션 낱말)이 있다는 표시다. 낱말만 보고 붙인 표시라 게임 콜(탑 텔 타줘)일 수도 있으니 내용은 직접 판단한다. 표시된 줄이 하나도 없으면 고소 단계(2)를 고르지 않는다 — 단, 표시된 줄에서 나를 공격한 바로 뒤에 이름 없이 이어진 말은 나를 향한 말이다."""
 MEMBER_CRITERIA = [
     "0 신고하지 않음 · 고소하지 않음: 정상 채팅, 혼잣말 욕설, 거친 말 한 번, 말리는 말, 장난, 게임 안의 말",
     "1 신고함 · 고소하지 않음: 특정인에게 욕설·몰이, 비난·조롱이 쌓임, 나 아닌 사람을 향한 고강도 표현",
@@ -478,13 +480,14 @@ def members_state(
 ) -> dict[str, Any]:
     """groups: 질문 이름(m0, m1 …) → 그 멤버의 채팅, labels: 질문 이름 → 멤버 표시 `불꽃남자(징크스, 우리 팀)`."""
     me = next((p for p in players if p.is_me or p.name == my_name), None)
+    words = _my_words(me, my_name)[0]
     return {
         "과제": MEMBER_TASK,
         "판단 기준": MEMBER_RULES,
         "문장 등급 기준": LEVEL_RULES,
         "예시 멤버 (멤버와 그 채팅 → 정답)": _member_examples(),
         "나": me_profile(me, my_name),
-        "멤버별 채팅": {f"{key} = {labels[key]}": member_lines(lines) for key, lines in groups.items()},
+        "멤버별 채팅": {f"{key} = {labels[key]}": member_lines(lines, words) for key, lines in groups.items()},
     }
 
 
@@ -562,8 +565,9 @@ def me_profile(me: Player | None, my_name: str) -> str:
     words, ko, guessed = _my_words(me, my_name)
     champion = me.champion if me else None
     if not words:
-        return "나 = 누구인지 모름 (닉네임·챔피언을 모른다). 나를 부른 말을 알 수 없으므로 어떤 멤버도 고소 단계를 고르지 않는다."
-    head = f"나 = 닉네임 '{me_short(me, my_name).split('(')[0]}'"
+        return "나 = 누구인지 모름 (닉네임·챔피언을 모른다). 이때는 고소 단계(2)를 고르지 않는다. 신고 기준은 그대로다."
+    name = me.name if me else my_name
+    head = "나 = 닉네임 모름" if name == UNKNOWN_NAME else f"나 = 닉네임 '{name}'"
     if champion:
         head += f" · 챔피언 {champion}"
     if ko:
@@ -583,14 +587,36 @@ def member_label(speaker: str, champion: str | None, players: list[Player], my_n
     return _player_line(member, me)
 
 
-def member_lines(lines: list[ChatMessage]) -> str:
-    """`00:15 팀: 정글 뭐하냐` — 시간은 이 멤버의 첫 채팅 기준."""
+CALLS_ME = "[나를 부름] "  # 나를 부르는 말이 있는 줄 앞에 붙는 표시
+
+
+def member_lines(lines: list[ChatMessage], my_words: list[str] | tuple[str, ...] = ()) -> str:
+    """`00:15 팀: 정글 뭐하냐` — 시간은 이 멤버의 첫 채팅 기준. 나를 부르는 말이 있는 줄에는 `[나를 부름]` 을 붙인다."""
     start = lines[0].ts if lines else 0.0
     out = []
     for m in lines:
         sec = max(0, int(m.ts - start))
-        out.append(f"{sec // 60:02d}:{sec % 60:02d} {'전체' if m.channel.value == 'all' else '팀'}: {m.text_norm}")
+        mark = CALLS_ME if calls_me(m.text_norm, my_words) else ""
+        out.append(
+            f"{mark}{sec // 60:02d}:{sec % 60:02d} {'전체' if m.channel.value == 'all' else '팀'}: {m.text_norm}"
+        )
     return "\n".join(out)
+
+
+def calls_me(text: str, my_words: list[str] | tuple[str, ...]) -> bool:
+    """문장에 나를 부르는 말이 낱말 첫머리로 있는가 ("가렌 엄마…", "탑텔 타줘"). "상대 탑" 은 상대 팀이라 뺀다.
+
+    낱말만 보고 붙이는 표시다. 누구에게 한 말인지·얼마나 나쁜지는 Jev 가 판단한다.
+    """
+    for word in my_words:
+        for found in re.finditer(re.escape(word), text):
+            start = found.start()
+            if start > 0 and re.match(r"[가-힣A-Za-z0-9]", text[start - 1]):
+                continue  # 다른 낱말의 중간 ("상대탑"·"스탑")
+            if text[:start].rstrip().endswith("상대"):
+                continue
+            return True
+    return False
 
 
 @cache
@@ -647,7 +673,7 @@ def build_member_examples(source_dir: Path = SOURCE_DIR) -> list[tuple[str, str,
                     (
                         name,
                         game["id"],
-                        f"{head}\n{member_lines(msgs)}",
+                        f"{head}\n{member_lines(msgs, _my_words(me, req.my_name)[0])}",
                         bool(label.get("report")),
                         bool(label.get("complaint")),
                         bool(hard),

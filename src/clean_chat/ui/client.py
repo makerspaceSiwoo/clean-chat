@@ -587,7 +587,7 @@ class ClientWindow(QMainWindow):
         preferences.addWidget(settings_card)
         fields.addWidget(label("내 소환사명", "caption"))
         self.my_name = QLineEdit()
-        self.my_name.setPlaceholderText("게임에 표시되는 닉네임")
+        self.my_name.setPlaceholderText("게임 채팅에 보이는 이름 (#태그는 빼고 저장)")
         fields.addWidget(self.my_name)
         fields.addWidget(label("필터 강도", "caption"))
         checks = QHBoxLayout()
