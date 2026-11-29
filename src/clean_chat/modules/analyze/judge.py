@@ -210,11 +210,13 @@ def _jev_scores(req: JudgeRequest, my_name: str, champions: dict[str, str | None
     users = judge_model.speakers(req.messages, my_name)
     if not users:
         return {}
-    questions = jev_prompt.judge_questions(users, req.players, champions, my_name)
+    # 고소 후보는 나를 부른 말에만 → 나의 챔피언을 모르면 내가 친 채팅에서 찾아 명단에 넣는다
+    players = jev_prompt.with_me(req.players, jev_prompt.resolve_me(req.players, my_name, req.messages))
+    questions = jev_prompt.judge_questions(users, players, champions, my_name)
     limit: int | None = None
     for attempt in range(2):
         try:
-            state = jev_prompt.judge_state(req.messages, req.players, my_name, max_game_chars=limit)
+            state = jev_prompt.judge_state(req.messages, players, my_name, max_game_chars=limit)
             answers = jev.decide(state, questions, timeout=jev_prompt.judge_timeout())
             break
         except jev.JevError as error:

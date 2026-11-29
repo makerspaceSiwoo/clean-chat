@@ -393,11 +393,12 @@ def _find_profanity(message: ChatMessage) -> list[str]:
     # 2) 원문에 그대로 있는 낱말
     for word in _MASKABLE:
         found += _find_all(re.escape(word), text)
-    # 3) 정규화 뒤에만 보이는 낱말 ("시1발" → "시발", "지ㅣㅣ랄" → "지랄"): 글자 사이에 낀 숫자·기호·모음 자모를 허용해 원문에서 찾는다
+    # 3) 정규화 뒤에만 보이는 낱말 ("시1발", "지ㅣㅣ랄", "ㅈ1111랄", "ㅅiiii발"): 글자 사이에 낀 숫자·기호·모음,
+    #    ㅣ 처럼 보이는 글자를 허용하고, "시·지" 같은 글자는 "자음 + ㅣ 비슷한 글자들" 로 쓴 것도 원문에서 찾는다
     squashed = lexicon.squash(message.text_norm)
     for word in _MASKABLE:
         if word in squashed and word not in text:
-            found += _find_all(r"[\d\W_ㅏ-ㅣ]{0,6}".join(map(re.escape, word)), text)
+            found += _find_all(_STRETCHED_FILL.join(_stretched_char(ch) for ch in word), text)
     # 4) 그래도 못 찾은 낱말 ("ㅅ1ㅂ" → "시발"): 원문과 정규화 문장을 낱말끼리 맞대어, 바뀐 낱말에서 찾는다
     found += _changed_word_spans(text, message.text_norm, found)
     spans: list[str] = []
@@ -432,6 +433,18 @@ def _extract_feedback(message: ChatMessage, level: Level) -> list[str]:
 
 
 # ── 내부 도우미 ──────────────────────────────────────────────
+_STRETCHED_FILL = r"[\d\W_ㅏ-ㅣiIl]{0,12}"
+_I_RUN = f"[{re.escape(lexicon.LIKE_I)}]+"
+
+
+def _stretched_char(ch: str) -> str:
+    """낱말 한 글자의 원문 검색 패턴. 받침 없는 "ㅣ" 음절(시·지·비 …)은 "자음 + ㅣ 비슷한 글자들" 로 쓴 것도 받는다."""
+    code = ord(ch) - 0xAC00
+    if 0 <= code < 11172 and code % 28 == 0 and (code // 28) % 21 == 20:
+        return f"(?:{re.escape(ch)}|{lexicon.CHOSEONG[code // 588]}{_I_RUN})"
+    return re.escape(ch)
+
+
 def _find_all(pattern: str, text: str) -> list[tuple[int, int]]:
     return [m.span() for m in re.finditer(pattern, text)]
 

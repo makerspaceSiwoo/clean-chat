@@ -1186,3 +1186,27 @@ def test_rules_run_before_jev_as_safety_net(monkeypatch):
     out = impl.run(_req("아 ㅈㄴ 아프네 정글 고마워", "아 존나 아프네 정글 고마워"))
     assert (int(out.level), [t.value for t in out.harm_types], out.profanity_spans) == (1, ["profanity"], ["ㅈㄴ"])
     assert int(impl.run(_req("다들 화이팅")).level) == 0  # 사전에 걸리지 않으면 Jev 그대로
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "ㅈ1111랄",
+        "ㅅ1111발 아깝다",
+        "ㅅiiiiii발",
+        "ㅈiiiiii랄 진짜",
+        "ㅈIIIIIIII랄",
+        "ㅈlllllll랄 렉",
+        "시iiii발",
+        "ㅅ|||발",
+    ],
+)
+def test_i_lookalike_stretched_profanity(text):
+    """ㅣ 처럼 보이는 글자(1 i I l | !)로 늘여 쓴 욕설도 잡고, 가릴 조각은 원문 그대로 찾는다."""
+    out = impl.run(_req(text))
+    assert int(out.level) == 1 and out.profanity_spans == [text.split()[0]]
+
+
+@pytest.mark.parametrize("text", ["용 1분 남음", "ㅈ1 고고", "킬1개 먹음", "ㅠㅠ 아깝다"])
+def test_digits_between_words_are_not_profanity(text):
+    assert int(impl.run(_req(text)).level) == 0

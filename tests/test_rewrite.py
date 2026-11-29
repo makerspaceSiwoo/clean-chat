@@ -1283,3 +1283,8 @@ def test_mild_rewrite_never_shows_unknown_profanity(monkeypatch):
     """analyze 가 욕설 조각을 못 찾은 L1 은 Gemini 도 실패하면 원문을 내보내지 않는다."""
     _api(monkeypatch, None)
     assert impl.run(_mild_req("즼랄 이게 죽었네", [])).rewritten is None
+
+
+@pytest.mark.parametrize("text", ["ㅈ1111랄 렉", "ㅅiiii발 아깝다", "시iiii발", "지ㅣㅣㅣ랄"])
+def test_stretched_profanity_in_output_is_rejected(text):
+    assert impl._still_abusive(text)

@@ -188,7 +188,13 @@ def _clean_output(generated: str) -> str:
     return " ".join(text.strip("\"'“”‘’").split())
 
 
+# 늘여 쓴 모음으로 감춘 낱말 ("ㅈ1111랄", "ㅅiiii발", "시iiii발", "지ㅣㅣㅣ랄"): 결과에 이런 꼴이 남으면 거친 말로 본다
+_STRETCHED = re.compile(r"[ㄱ-ㅎ][ㅣ1iIl|!]{2,}[가-힣]|[가-힣][ㅣ1iIl|!]{2,}[가-힣]")
+
+
 def _still_abusive(text: str, profanity: list[str] | None = None) -> bool:
+    if _STRETCHED.search(text):
+        return True
     folded = _fold(text)
     if any(_fold(word) in folded for word in (*_profanity_words(), *(profanity or [])) if _fold(word)):
         return True

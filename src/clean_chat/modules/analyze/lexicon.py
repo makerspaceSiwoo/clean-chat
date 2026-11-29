@@ -144,12 +144,27 @@ SEXUAL: tuple[str, ...] = (
     "쎅스",
 )
 
-# 글자 사이에 끼워 넣은 모음 자모 ("지ㅣㅣㅣ랄", "시ㅣㅣ발", "병ㅇ신"은 아님). 사전과 맞대기 전에 지운다.
+# 늘여 쓴 모음: 글자 사이에 모음 자모나 ㅣ 처럼 보이는 글자(1 i I l | !)를 끼워 넣는다.
+#   "지ㅣㅣㅣ랄", "시iiii발"       음절 뒤에 붙은 것 → 지운다
+#   "ㅈ1111랄", "ㅅiiii발", "ㅈlll랄" 자음 뒤에 붙은 것 → 자음 + ㅣ 로 합친다 (ㅈ + ㅣ = 지)
+LIKE_I = "ㅣ1iIl|!"
+CHOSEONG = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"
+_CONSONANT_I = re.compile(rf"([{CHOSEONG}])[{re.escape(LIKE_I)}]+(?=[가-힣])")
+_SYLLABLE_I = re.compile(rf"(?<=[가-힣])[{re.escape(LIKE_I)}]+(?=[가-힣])")
 STRETCH = re.compile(r"(?<=[가-힣])[ㅏ-ㅣ]+")
 
 
+def _with_i(match: re.Match[str]) -> str:
+    return chr(0xAC00 + (CHOSEONG.index(match.group(1)) * 21 + 20) * 28)  # 중성 ㅣ(20), 받침 없음
+
+
 def squash(text: str) -> str:
-    """사전 비교용: 음절 뒤에 늘여 붙인 모음 자모를 지운다. 예) "지ㅣㅣㅣ랄 이게 죽었네" → "지랄 이게 죽었네" """
+    """사전 비교용으로 늘여 쓴 모음을 걷어 낸다.
+
+    예) "지ㅣㅣㅣ랄 이게 죽었네" → "지랄 이게 죽었네", "ㅈ1111랄" → "지랄", "ㅅiiiiii발" → "시발", "시iiii발" → "시발"
+    """
+    text = _CONSONANT_I.sub(_with_i, text)
+    text = _SYLLABLE_I.sub("", text)
     return STRETCH.sub("", text)
 
 

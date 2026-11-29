@@ -28,11 +28,16 @@ RETRY_STATUS = frozenset({429, 529})  # 잠시 뒤 다시 부르면 되는 응�
 
 def judge_members(session: GameSession, my_name: str | None = None) -> list[MemberJudgment]:
     """세션 기록 → 말한 멤버 전원(나 제외)의 판단. 처음 말한 순서."""
-    me = my_name or next((p.name for p in session.players if p.is_me), "나")
+    named = next((p.name for p in session.players if p.is_me), None)
+    # 클라이언트에 입력한 닉네임이 우선. 입력하지 않았으면(기본값 "나") 명단의 나
+    me = my_name if my_name and (my_name != "나" or not named) else (named or "나")
     groups = _members(session, me)
     if not groups:
         return []
-    verdicts = _jev_verdicts(groups, session.players, me) if jev.enabled() else None
+    # 고소는 나를 부른 말에만 한다 → 나의 챔피언을 모르면 내가 친 채팅의 `닉네임 (챔피언)` 에서 찾는다
+    me_player = jev_prompt.resolve_me(session.players, me, [inc.msg for inc in session.incidents])
+    players = jev_prompt.with_me(session.players, me_player)
+    verdicts = _jev_verdicts(groups, players, me) if jev.enabled() else None
     out = []
     for (speaker, champion), lines in groups.items():
         if verdicts is not None:
@@ -74,7 +79,7 @@ def _jev_verdicts(
     keys = {f"m{i}": member for i, member in enumerate(groups)}
     labels = {k: jev_prompt.member_label(s, c, players, my_name) for k, (s, c) in keys.items()}
     state = jev_prompt.members_state({k: groups[m] for k, m in keys.items()}, labels, players, my_name)
-    questions = jev_prompt.members_questions(labels)
+    questions = jev_prompt.members_questions(labels, players, my_name)
     for attempt in range(2):
         try:
             answers = jev.decide(state, questions, timeout=jev_prompt.judge_timeout())

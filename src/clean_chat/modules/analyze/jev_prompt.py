@@ -31,14 +31,16 @@ from typing import Any
 from clean_chat.core.config import FIXTURES
 from clean_chat.core.schemas import AnalyzeRequest, ChatMessage, HarmType, Player
 from clean_chat.modules.analyze import lexicon
+from clean_chat.modules.analyze.champions import names_of, roles_of
 
 logger = logging.getLogger(__name__)
-VERSION = "jev-prompt-0.1"
+VERSION = "jev-prompt-0.2"  # 0.2: 고소는 나를 부른 말에만 — 나의 닉네임·챔피언·포지션을 기준에 넣음
 IMPL_TIMEOUT_VAR = "CLEAN_CHAT_JEV_TIMEOUT"  # 실시간 1문장 (기본 3초. 넘으면 로컬 규칙 + 모델로 넘어간다)
 JUDGE_TIMEOUT_VAR = "CLEAN_CHAT_JEV_JUDGE_TIMEOUT"  # 게임 1판 (기본 60초)
 EXAMPLES_FILE = Path(__file__).with_name("jev_examples.py")
 SOURCE_DIR = FIXTURES / "analyze"
 HISTORY_LINES = 10
+UNKNOWN_NAME = "나"  # 닉네임을 입력하지 않았을 때의 기본값 (core.config.Settings.my_name)
 # 예시 게임의 글자 수 상한 (기본: 상한 없음 = 전부). 전부 넣으면 약 28만 자로 Jev 긴 문맥 한도(262k 토큰)에 가깝다.
 # 한도를 넘어 거절되면 judge 가 절반으로 줄여 한 번 더 부른다 (judge._jev_scores).
 MAX_GAME_CHARS_VAR = "CLEAN_CHAT_JEV_MAX_GAME_CHARS"
@@ -90,7 +92,8 @@ JUDGE_RULES = """\
 - 0 문제 없음: 정상 채팅뿐이거나, 말리는 말(그만해라, 선 넘지 마라, 말 좀 곱게 하자), 친한 사이의 분명한 장난, 정상 킬뎃 정보(상대 다리 4/0), 게임 안의 '죽인다'(바론 죽인다 가자), 사이좋은 '끝나고 보자 한 판 더'.
 - 1 경미: 대상 없는 혼잣말 욕설, 욕설 없는 거친 말 한 번 → 신고 권고하지 않는다.
 - 2 신고 권고: 특정인에게 욕설을 함, 패드립·성희롱·협박 같은 고강도 표현(나 아닌 사람에게), 남의 악성 채팅 바로 뒤 맞장구(ㅇㅈ 정글 차이 심하네, ㄹㅇ ㅋㅋ)로 몰이에 가담, 욕설 없는 비난·조롱(킬뎃 들먹이기, 비꼼)이 두 번 이상 쌓임.
-- 3 고소 후보: **나를 향한** 패드립·성희롱·협박, 또는 나를 향한 모욕이 반복됨(욕설 섞인 모욕 약 3번, 욕설 없는 비난·조롱 약 4번). 나 아닌 사람을 향한 것은 아무리 심해도 2 다.
+- 3 고소 후보: **'나' 를 부르며 한** 패드립·성희롱·협박, 또는 나를 부르며 한 모욕이 반복됨(욕설 섞인 모욕 약 3번, 욕설 없는 비난·조롱 약 4번). 나 아닌 사람을 향한 것, 누구를 향했는지 알 수 없는 것은 아무리 심해도 2 다. 그 유저의 말에 나를 부른 말이 하나도 없으면 3 이 아니다.
+'나' 를 부른 말인지는 state 의 '나' 항목에 적힌 말(내 닉네임·챔피언·줄임말·포지션 낱말)로만 판단한다. 다른 닉네임·챔피언·포지션을 부른 말은 나를 향한 말이 아니다.
 흐름 규칙
 - 맞장구: 짧은 동의 말(ㅇㅈ, ㄹㅇ, 인정, 맞음, 그니까, 팩트)로 남의 악성 채팅에 20초 안에 동조하면 그 대상을 향한 몰이에 가담한 것이다.
 - 이어받기: 나를 공격하던 사람이 10분 안에 대상을 생략하고 한 욕설(꺼져 쓰레기야)은 나를 향한 말로 본다. 자책(아 시발 내 실수)은 빼고 본다.
@@ -196,13 +199,18 @@ def impl_state(req: AnalyzeRequest) -> dict[str, Any]:
 def judge_questions(users: list[str], players: list[Player], champions: dict[str, str | None], my_name: str) -> dict:
     """유저마다 score 질문 하나. 이름은 u0, u1 … (닉네임에 아무 글자나 올 수 있어서)."""
     me = next((p for p in players if p.is_me or p.name == my_name), None)
+    short = me_short(me, my_name)
+    criteria = [
+        *JUDGE_CRITERIA[:3],
+        f"3 고소 후보: 나 = {short} 를 부르며 한 패드립·성희롱·협박, 또는 나를 부르며 한 모욕의 반복 (나 아닌 사람을 향한 것은 2)",
+    ]
     out: dict[str, dict[str, Any]] = {}
     for i, user in enumerate(users):
         who = _who(user, champions.get(user), players, me)
         out[f"u{i}"] = {
             "type": "score",
-            "instructions": f"'이번 판' 에서 {who} 이(가) 한 말 전체의 수준. 다른 사람의 말은 흐름을 이해하는 데만 쓴다. 나는 '{my_name}' 이다.",
-            "criteria": JUDGE_CRITERIA,
+            "instructions": f"'이번 판' 에서 {who} 이(가) 한 말 전체의 수준. 다른 사람의 말은 흐름을 이해하는 데만 쓴다. 나 = {short}.",
+            "criteria": criteria,
         }
     return out
 
@@ -216,6 +224,7 @@ def judge_state(
         "대화 판단 기준": JUDGE_RULES,
         "문장 등급 기준": LEVEL_RULES,
         "예시 게임 (대화 → 정답)": _game_examples(max_game_chars),
+        "나": me_profile(next((p for p in players if p.is_me or p.name == my_name), None), my_name),
         "이번 판": game_transcript(messages, players, my_name),
     }
 
@@ -446,15 +455,15 @@ MEMBER_TASK = (
 MEMBER_RULES = """\
 3단계 (고소까지 가면 신고도 한다)
 - 0 신고하지 않음 · 고소하지 않음: 정상 채팅뿐, 대상 없는 혼잣말 욕설(아 ㅅㅂ 내 실수), 욕설 없는 거친 말 한 번, 말리는 말(그만해라, 말 좀 곱게 하자), 분명한 장난, 정상 킬뎃 정보(상대 다리 4/0), 게임 안의 '죽인다'(바론 죽인다 가자).
-- 1 신고함 · 고소하지 않음: 특정인에게 욕설을 함, 비난·조롱(킬뎃 들먹이기, 비꼼, 반어)이 두 번 이상 쌓임, 팀원 몰이(다 같이 신고하자, 다들 정글 탓), 나 아닌 사람을 향한 패드립·성희롱·협박.
-- 2 신고함 · 고소함: **나를 향한** 패드립·성희롱·협박, 또는 나를 향한 모욕이 반복됨(욕설 섞인 모욕 약 3번, 욕설 없는 비난·조롱 약 4번). 고소는 무겁다 — 잘못 고르는 것이 놓치는 것보다 해롭다.
-나를 향했는지는 내 닉네임·챔피언·포지션 낱말(서폿 등)·'너' 로 부른 것으로 본다. 대상을 생략한 욕설이 나를 공격하던 말 바로 뒤에 이어지면 나를 향한 말이다.
+- 1 신고함 · 고소하지 않음: 특정인에게 욕설을 함, 비난·조롱(킬뎃 들먹이기, 비꼼, 반어)이 두 번 이상 쌓임, 팀원 몰이(다 같이 신고하자, 다들 정글 탓), **나 아닌 사람을 향한** 패드립·성희롱·협박(아무리 심해도 1), 누구를 향했는지 알 수 없는 고강도 표현.
+- 2 신고함 · 고소함: **'나' 를 부르며 한** 패드립·성희롱·협박, 또는 나를 부르며 한 모욕이 반복됨(욕설 섞인 모욕 약 3번, 욕설 없는 비난·조롱 약 4번). 고소는 나를 향한 말에만 한다 — 이 멤버의 채팅에 나를 부른 말이 하나도 없으면 아무리 심해도 2 가 아니라 1 이다. 고소는 무겁다 — 잘못 고르는 것이 놓치는 것보다 해롭다.
+'나' 를 부른 말인지는 state 의 '나' 항목에 적힌 말(내 닉네임·챔피언·줄임말·포지션 낱말)로만 판단한다. 다른 닉네임·챔피언·포지션을 부른 말은 나를 향한 말이 아니다. 이름 없이 '너/니' 로만 부른 말은 누구에게 한 말인지 모르므로 나를 향한 말로 보지 않는다 — 단, 나를 부르며 공격하던 말 바로 뒤에 이어지면 나를 향한 말이다.
 협박: 같은 사람을 공격하던 중에 '끝나고 보자', '각오해라', '닉 기억해둔다', '어디 사는지 찾아낸다', '너 진짜 죽인다' 를 하면 협박이다."""
 MEMBER_CRITERIA = [
     "0 신고하지 않음 · 고소하지 않음: 정상 채팅, 혼잣말 욕설, 거친 말 한 번, 말리는 말, 장난, 게임 안의 말",
     "1 신고함 · 고소하지 않음: 특정인에게 욕설·몰이, 비난·조롱이 쌓임, 나 아닌 사람을 향한 고강도 표현",
     "2 신고함 · 고소함: 나를 향한 패드립·성희롱·협박, 또는 나를 향한 모욕의 반복",
-]
+]  # 예시 정답 표시와 단계 수에 쓴다. 질문에는 '나' 를 채운 member_criteria() 를 쓴다
 MEMBER_EXAMPLE_CHARS_VAR = "CLEAN_CHAT_JEV_MEMBER_EXAMPLE_CHARS"  # 예시 멤버 글자 수 상한 (기본: 전부)
 _AGREE_ONLY = ("맞장구", "가담", "동조")  # 데모에서 판단하지 않는 신고 사유 → 예시에서 뺀다
 
@@ -474,20 +483,98 @@ def members_state(
         "판단 기준": MEMBER_RULES,
         "문장 등급 기준": LEVEL_RULES,
         "예시 멤버 (멤버와 그 채팅 → 정답)": _member_examples(),
-        "나": _player_line(me, me) if me else my_name,
+        "나": me_profile(me, my_name),
         "멤버별 채팅": {f"{key} = {labels[key]}": member_lines(lines) for key, lines in groups.items()},
     }
 
 
-def members_questions(labels: dict[str, str]) -> dict[str, dict[str, Any]]:
+def members_questions(
+    labels: dict[str, str], players: list[Player] | None = None, my_name: str = "나"
+) -> dict[str, dict[str, Any]]:
+    me = next((p for p in players or [] if p.is_me or p.name == my_name), None)
+    criteria = member_criteria(me_short(me, my_name))
     return {
         key: {
             "type": "score",
             "instructions": f"'멤버별 채팅' 의 '{key} = {who}' 칸의 채팅만 보고 이 멤버의 단계를 정한다. 다른 칸은 보지 않는다.",
-            "criteria": MEMBER_CRITERIA,
+            "criteria": criteria,
         }
         for key, who in labels.items()
     }
+
+
+def member_criteria(me: str) -> list[str]:
+    """3단계 기준표. me 는 '나' 의 짧은 표시 `나=밤하늘별(가렌, 탑)` — 고소 단계가 누구를 향한 말인지 분명하게."""
+    return [
+        MEMBER_CRITERIA[0],
+        "1 신고함 · 고소하지 않음: 특정인에게 욕설·몰이, 비난·조롱이 쌓임, "
+        f"나 아닌 사람이나 누구인지 모를 사람을 향한 고강도 표현 (나 = {me}. 나를 부른 말이 아니면 아무리 심해도 여기)",
+        f"2 신고함 · 고소함: 나 = {me} 를 부르며 한 패드립·성희롱·협박, 또는 나를 부르며 한 모욕의 반복",
+    ]
+
+
+def resolve_me(players: list[Player], my_name: str, messages: list[ChatMessage] = ()) -> Player:
+    """'나' 를 정한다: 명단의 나(is_me 또는 닉네임 일치). 챔피언을 모르면 내가 친 채팅의 `닉네임 (챔피언)` 에서 찾는다."""
+    from collections import Counter
+
+    me = next((p for p in players if p.is_me), None) or next((p for p in players if p.name == my_name), None)
+    me = me or Player(name=my_name, is_me=True)
+    if not me.champion:
+        seen = Counter(m.champion for m in messages if (m.is_me or m.speaker == me.name) and m.champion)
+        if seen:
+            me = me.model_copy(update={"champion": seen.most_common(1)[0][0]})
+    return me.model_copy(update={"is_me": True})
+
+
+def with_me(players: list[Player], me: Player) -> list[Player]:
+    """명단에서 나를 resolve_me 결과로 바꾼다 (명단에 없으면 넣는다)."""
+    return [p for p in players if not (p.is_me or p.name == me.name)] + [me]
+
+
+def _my_words(me: Player | None, my_name: str) -> tuple[list[str], str | None, bool]:
+    """나를 부르는 말 (닉네임 · 챔피언 · 줄임말 · 포지션 낱말), 포지션, 포지션이 챔피언으로 추정한 것인가."""
+    name = me.name if me else my_name
+    # 닉네임을 입력하지 않았으면(기본값 "나") 채팅의 "나" 는 말한 사람 자신이라 나를 부르는 말로 쓰지 않는다
+    words = [name] if name != UNKNOWN_NAME else []
+    champion = me.champion if me else None
+    if champion:
+        words += [w for w in names_of(champion) if w]
+    role, guessed = (me.position if me else None), False
+    if not role and champion and roles_of(champion):
+        role, guessed = roles_of(champion)[0], True
+    ko = next((k for k, v in lexicon.POSITION_ROLES.items() if v == role), None)
+    if ko:
+        words += list(lexicon.POSITIONS[ko])
+    return list(dict.fromkeys(words)), ko, guessed
+
+
+def me_short(me: Player | None, my_name: str) -> str:
+    """`밤하늘별(가렌, 탑)`. 닉네임을 모르면 `닉네임 모름(쓰레쉬, 서폿)`."""
+    _, ko, _ = _my_words(me, my_name)
+    name = me.name if me else my_name
+    name = "닉네임 모름" if name == UNKNOWN_NAME else name
+    bits = [b for b in ((me.champion if me else None), ko) if b]
+    return f"{name}({', '.join(bits)})" if bits else name
+
+
+def me_profile(me: Player | None, my_name: str) -> str:
+    """state 의 '나' 항목: 누가 나이고, 채팅에서 어떤 말로 부르면 나를 향한 말인지."""
+    words, ko, guessed = _my_words(me, my_name)
+    champion = me.champion if me else None
+    if not words:
+        return "나 = 누구인지 모름 (닉네임·챔피언을 모른다). 나를 부른 말을 알 수 없으므로 어떤 멤버도 고소 단계를 고르지 않는다."
+    head = f"나 = 닉네임 '{me_short(me, my_name).split('(')[0]}'"
+    if champion:
+        head += f" · 챔피언 {champion}"
+    if ko:
+        head += f" · 포지션 {ko}" + (" (챔피언의 주 라인으로 추정)" if guessed else "")
+    if not champion and not ko:
+        head += " · 챔피언·포지션은 모름 → 닉네임으로 부른 말만 나를 향한 말이다"
+    return (
+        f"{head}. 나를 부르는 말: {', '.join(repr(w) for w in words)}. "
+        "이 말로 부른 채팅만 나를 향한 말이다. 다른 닉네임·챔피언·포지션을 부른 말과, 이름 없이 '너/니' 로만 부른 말은 "
+        "나를 향한 말이 아니다 (나를 부르며 공격하던 말 바로 뒤에 이어진 말은 예외)."
+    )
 
 
 def member_label(speaker: str, champion: str | None, players: list[Player], my_name: str) -> str:
