@@ -3,7 +3,7 @@
 두 흐름 (패턴: 파이프-필터, ADR-0017):
   흐름 A  IncomingPipeline  Frame → ocr → (줄 중복 제거) → parse → [공통] → 정책(incoming) → Incident (스트림)
   흐름 B  OutgoingPipeline  내 문장 → parse(source=self_input) → [공통] → 정책(outgoing) → Incident (동기)
-  공통    MessageFilters    analyze → (L2 이상 & 피드백 조각이 있으면) rewrite
+  공통    MessageFilters    analyze → (L1, 또는 L2 이상 & 피드백 조각이 있으면) rewrite
 
 모듈 함수는 ModuleSet 하나로 두 흐름이 같이 쓴다. Mock 은 없다 — 구현이 없는 모듈을 만나면 ModuleNotImplemented.
 테스트는 ModuleSet({"parse": 가짜함수, ...}) 로 연결 구조만 검증한다.
@@ -104,11 +104,9 @@ class MessageFilters:
             return analysis
 
     def rewrite(self, message: ChatMessage, analysis: Analysis) -> Rewrite | None:
-        """L1 → 욕설을 뺀 문장(로컬, 바로 끝남) / L2 이상 + 피드백 → 피드백만 다듬은 문장(LLM, 최대 3초)."""
+        """L1 → 욕설만 뺀 문장 / L2 이상 + 피드백 → 피드백만 다듬은 문장. 둘 다 LLM(Gemini)이라 최대 3초, 한 번에 하나씩."""
         req = RewriteRequest(message=message, analysis=analysis, players=self.roster.players)
-        if analysis.level == Level.L1_MILD:
-            return self.modules.run("rewrite", req)  # 로컬 처리라 LLM 순화가 끝나길 기다리지 않는다
-        if analysis.level >= Level.L2_ABUSIVE and analysis.feedback_spans:
+        if analysis.level == Level.L1_MILD or (analysis.level >= Level.L2_ABUSIVE and analysis.feedback_spans):
             with self._rewrite_lock:
                 return self.modules.run("rewrite", req)
         return None

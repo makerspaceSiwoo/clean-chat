@@ -1158,3 +1158,31 @@ def test_post_game_uses_member_judgment_and_attaches_member_evidence(monkeypatch
     result = PostGameBatch(ModuleSet({"report": fake_report}), judge=fake_judge).run(session)
     assert [m.speaker for m in result.members] == ["불꽃남자"] and len(result.reports) == 1 and not result.complaints
     assert seen == [(ReportKind.REPORT, True, ["C1"])]  # 거친 말(L1 이상) 기록이 증거
+
+
+@pytest.mark.parametrize(
+    ("text", "span"),
+    [
+        ("스발 아깝다", "스발"),
+        ("쉬발 내 잘못", "쉬발"),
+        ("지ㅣㅣㅣㅣ랄 이게 죽네", "지ㅣㅣㅣㅣ랄"),
+        ("시ㅣㅣㅣㅣㅣ발", "시ㅣㅣㅣㅣㅣ발"),
+    ],
+)
+def test_bypass_spellings_are_profanity(text, span):
+    out = impl.run(_req(text))
+    assert int(out.level) == 1 and out.profanity_spans == [span]
+
+
+@pytest.mark.parametrize("text", ["늬애미 서폿", "느검 정글"])
+def test_bypass_family_insults(text):
+    assert "family_insult" in [t.value for t in impl.run(_req(text)).harm_types]
+
+
+def test_rules_run_before_jev_as_safety_net(monkeypatch):
+    """Jev 가 정상(L0)이라고 해도 욕설 사전에 걸리면 L1 → rewrite 가 욕설을 뺀다."""
+    _jev_on(monkeypatch)
+    monkeypatch.setattr(jev, "decide", lambda *_a, **_k: _impl_answers(0))
+    out = impl.run(_req("아 ㅈㄴ 아프네 정글 고마워", "아 존나 아프네 정글 고마워"))
+    assert (int(out.level), [t.value for t in out.harm_types], out.profanity_spans) == (1, ["profanity"], ["ㅈㄴ"])
+    assert int(impl.run(_req("다들 화이팅")).level) == 0  # 사전에 걸리지 않으면 Jev 그대로

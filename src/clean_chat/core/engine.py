@@ -267,8 +267,8 @@ class Engine:
             try:
                 if not source.current(frame):
                     return
-                # L1 은 로컬에서 욕설만 지우므로 바로 처리한다. LLM 순화(L2 이상)만 작업 스레드로 보낸다.
-                rw = incoming.filters.rewrite(msg, analysis) if rewrite or analysis.level == Level.L1_MILD else None
+                # 순화(L1 욕설 빼기 · L2 이상 피드백 다듬기)는 LLM 이라 작업 스레드에서 한다. 자리가 없으면 여기서 기다린다.
+                rw = incoming.filters.rewrite(msg, analysis) if _needs_rewrite(analysis) else None
             except Exception as exc:
                 rw = None  # 순화 실패 시 원문은 가린다.
                 for fn in self._error_listeners:
@@ -307,7 +307,7 @@ class Engine:
                     if self.pipelines.sent_log.is_echo(msg):
                         continue
                     analysis = incoming.filters.analyze(msg)
-                    if analysis.level >= Level.L2_ABUSIVE and analysis.feedback_spans and capacity.acquire(False):
+                    if _needs_rewrite(analysis) and capacity.acquire(False):
                         worker.submit(deliver, frame, order, msg, analysis, True)
                     else:
                         deliver(frame, order, msg, analysis, False)
@@ -320,3 +320,8 @@ class Engine:
     def _emit_phase(self, phase: GamePhase, session: GameSession | None) -> None:
         for fn in self._phase_listeners:
             fn(phase, session)
+
+
+def _needs_rewrite(analysis: Analysis) -> bool:
+    """순화가 필요한 채팅: L1(욕설만 빼기) 또는 L2 이상 + 피드백 조각(피드백만 다듬기)."""
+    return analysis.level == Level.L1_MILD or (analysis.level >= Level.L2_ABUSIVE and bool(analysis.feedback_spans))
