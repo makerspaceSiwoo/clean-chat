@@ -303,18 +303,24 @@ class ReportRequest(BaseModel):
     output_dir: str | None = None  # PDF 저장 폴더. complaint 일 때만. 상대 경로면 레포 루트 기준 (resolve_repo_path)
 
     evidence_ids: tuple[str, ...] | None = None  # None이면 해당 화자의 대상 기록 전체, 빈 목록이면 첨부 없음
+    # 대화 판단(analyze judge)이 이 멤버의 전체 문장을 보고 신고·고소를 정했으면 True.
+    # 그때는 실시간 표시(decision)와 상관없이 그 멤버의 거친 말(L1 이상) 기록 전부가 근거가 된다 (없으면 전체 채팅).
+    judged: bool = False
 
     def _incidents(self) -> list[Incident]:
         complaint = self.kind == ReportKind.COMPLAINT
-        return [
+        mine = [
             inc
             for inc in self.session.incidents
             if inc.msg.speaker == self.speaker
             and (self.champion is None or inc.msg.champion == self.champion)
             and not inc.msg.is_me
             and inc.msg.source != Source.SELF_INPUT
-            and (inc.decision.complaint_candidate if complaint else inc.decision.report)
         ]
+        if self.judged:
+            rough = [inc for inc in mine if inc.analysis.level >= Level.L1_MILD]
+            return rough or mine
+        return [inc for inc in mine if (inc.decision.complaint_candidate if complaint else inc.decision.report)]
 
     @computed_field
     @property
@@ -350,9 +356,24 @@ class ReportDraft(BaseModel):
 
 
 # ── 구성: 게임 종료 결과 (POST_GAME 배치 처리 → "이번 게임 결과" 화면) ──
+class MemberJudgment(BaseModel):
+    """게임 1판에서 멤버 한 명이 한 말 전체에 대한 판단 (analyze 의 대화 판단). 결과 화면의 멤버 카드 1장."""
+
+    speaker: str
+    champion: str | None = None
+    messages: list[ChatMessage] = Field(default_factory=list)  # 이 멤버의 전체 채팅 (시간순, 정상 채팅 포함)
+    report: bool = False  # 신고 권고
+    complaint: bool = False  # 고소 후보
+    report_score: float | None = None  # Jev 가 판단했을 때 신고 권고 확률 0~1
+    complaint_score: float | None = None  # Jev 가 판단했을 때 고소 후보 확률 0~1
+    source: str = "rules"  # "jev" (Jev 가 전체 문장으로 판단) | "rules" (실시간 판단 표시를 모음, Jev 를 못 썼을 때)
+    reason: str = ""  # 사람이 읽는 근거
+
+
 class PostGameResult(BaseModel):
     """게임 1판이 끝난 뒤 세션 전체를 한 번에 처리한 결과. UI 는 보여 주기만 한다."""
 
     session_id: str
+    members: list[MemberJudgment] = Field(default_factory=list)  # 말한 멤버 전원 (나 제외). 예전 결과에는 없다
     reports: list[ReportDraft] = Field(default_factory=list)  # report=True 기록이 있는 화자마다 1개
     complaints: list[ReportDraft] = Field(default_factory=list)  # complaint_candidate=True 기록이 있는 화자마다 1개

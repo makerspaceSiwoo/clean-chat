@@ -73,6 +73,35 @@ def transcripts(game: Game) -> dict[str, list[str]]:
     return out
 
 
+def predict_members(req: JudgeRequest) -> Judgment:
+    """앱의 게임 종료 처리와 같은 멤버별 판단(member_judge)을 돌려 evaluate 가 읽는 Judgment 로 바꾼다.
+
+    세션 기록은 앱처럼 실시간 판단(impl.run_local → 정책표)으로 만든다 (Jev 를 못 쓸 때 이 표시를 모은다).
+    """
+    from clean_chat.core.policy import decide_incoming
+    from clean_chat.core.schemas import AnalyzeRequest, GameSession, Incident
+    from clean_chat.modules.analyze import impl, member_judge
+    from clean_chat.modules.analyze.judge import _empty
+
+    incidents = []
+    for i, msg in enumerate(req.messages):
+        if msg.is_me or msg.speaker == req.my_name:
+            continue
+        history = req.messages[max(0, i - 10) : i]
+        analysis = impl.run_local(AnalyzeRequest(message=msg, history=history, players=req.players))
+        incidents.append(Incident(msg=msg, analysis=analysis, decision=decide_incoming(msg, analysis)))
+    session = GameSession(id="eval", started_at=0.0, players=req.players, incidents=incidents)
+    members = member_judge.judge_members(session, req.my_name)
+    speakers = [
+        _empty(m.speaker, m.champion, len(m.messages)).model_copy(
+            update={"report": m.report, "complaint_candidate": m.complaint, "reasons": [m.reason]}
+        )
+        for m in members
+    ]
+    source = members[0].source if members else ""
+    return Judgment(my_name=req.my_name, speakers=speakers, version=f"{member_judge.VERSION}+{source}")
+
+
 def evaluate(games: Iterable[Game], predict: Callable[[JudgeRequest], Judgment] = judge) -> dict[str, Any]:
     """게임마다 judge 를 돌려 유저 단위로 채점한다. 정답에 없는 유저는 "문제없음"이다."""
     counts = {"report": Counter(), "complaint": Counter()}  # tp / fp / fn / tn
@@ -159,21 +188,23 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", type=Path, help="결과를 JSON 으로 저장할 경로")
     ap.add_argument(
         "--mode",
-        choices=["auto", "jev", "hybrid", "rules", "model"],
-        default="auto",
-        help="auto: 키가 있으면 Jev, 없으면 hybrid / Jev / 규칙 + 자체 모델 / 규칙만 / 자체 모델만",
+        choices=["members", "auto", "jev", "hybrid", "rules", "model"],
+        default="members",
+        help="members: 앱이 쓰는 멤버별 판단(멤버의 문장만 → 3단계, Jev 없으면 실시간 표시) / "
+        "auto·jev·hybrid·rules·model: 대화 전체 판단(judge.py, 비교용)",
     )
     args = ap.parse_args(argv)
     # Jev 를 쓸 때: 평가하는 파일의 게임을 예시에서 뺀다 (정답을 보고 맞히지 않게)
     jev_prompt.exclude_sources({args.jsonl.name})
-    if args.mode in ("auto", "jev"):
+    if args.mode in ("members", "auto", "jev"):
         print(
-            f"판단: {'Jev ' + jev.model_name() + f' (예시에서 {args.jsonl.name} 제외)' if jev.enabled() else 'hybrid (Jev 키 없음)'}"
+            f"판단: {'Jev ' + jev.model_name() + f' (예시에서 {args.jsonl.name} 제외)' if jev.enabled() else '로컬 (Jev 키 없음)'}"
         )
     games = load_games(args.jsonl, args.split)
-    if games:
-        judge(to_request(games[0]), mode=args.mode)  # 첫 실행의 모델 로딩 시간을 속도 측정에서 뺀다
-    result = evaluate(games, lambda req: judge(req, mode=args.mode))
+    predict = predict_members if args.mode == "members" else (lambda req: judge(req, mode=args.mode))
+    if games and args.mode != "members":
+        predict(to_request(games[0]))  # 첫 실행의 모델 로딩 시간을 속도 측정에서 뺀다
+    result = evaluate(games, predict)
     print(format_report(result))
     if args.out:
         args.out.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")

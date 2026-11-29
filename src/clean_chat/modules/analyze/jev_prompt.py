@@ -24,6 +24,7 @@ import logging
 import os
 import sys
 from functools import cache
+from itertools import zip_longest
 from pathlib import Path
 from typing import Any
 
@@ -152,6 +153,7 @@ def exclude_sources(names: set[str] | list[str]) -> None:
     _excluded.update(names)
     _example_text.cache_clear()
     _game_examples.cache_clear()
+    _member_examples.cache_clear()
 
 
 def impl_timeout() -> float:
@@ -344,6 +346,7 @@ def build_examples(
 
 def write_examples(path: Path = EXAMPLES_FILE, source_dir: Path = SOURCE_DIR) -> tuple[int, int]:
     sentences, games = build_examples(source_dir)
+    members = build_member_examples(source_dir)
     dump = lambda value: json.dumps(value, ensure_ascii=False)  # noqa: E731 — JSON 문자열은 그대로 파이썬 문자열이다
     lines = [
         '"""자동 생성 파일 — 직접 고치지 마세요. `uv run python -m clean_chat.modules.analyze.jev_prompt build` 로 다시 만듭니다.',
@@ -358,6 +361,10 @@ def write_examples(path: Path = EXAMPLES_FILE, source_dir: Path = SOURCE_DIR) ->
         "# (출처 파일, 게임 id, 대화록, 정답)",
         "GAMES: tuple[tuple[str, str, str, str], ...] = (",
         *[f"    ({dump(s)}, {dump(g)}, {dump(tr)}, {dump(a)})," for s, g, tr, a in games],
+        ")",
+        "# 멤버 판단 예시: (출처 파일, 게임 id, 멤버와 그 멤버의 채팅, 신고 권고, 고소 후보, 거친 말이 있는가, 이유)",
+        "MEMBERS: tuple[tuple[str, str, str, bool, bool, bool, str], ...] = (",
+        *[f"    ({dump(s)}, {dump(g)}, {dump(t)}, {r}, {c}, {h}, {dump(why)})," for s, g, t, r, c, h, why in members],
         ")",
         "",
     ]
@@ -426,6 +433,141 @@ def _float_env(name: str, default: float) -> float:
         return float(os.environ.get(name, "") or default)
     except ValueError:
         return default
+
+
+# ── 멤버 판단: 멤버별 전체 채팅 → 3단계 (신고 안 함 / 신고만 / 신고 + 고소) ───────────
+# 한 판에 Jev 를 1번 부른다. state 에 규칙·예시 멤버 전부와 "멤버별 채팅"(멤버마다 칸을 나눔)을 한 번만 넣고,
+# 질문은 멤버마다 하나: "이 멤버의 칸만 보고" 3단계로 분류. 데모에서는 맞장구·동조(남의 말을 봐야 아는 것)는 판단하지 않는다.
+MEMBER_TASK = (
+    "리그 오브 레전드 한 판이 끝난 뒤, 멤버마다 그 사람이 이 판에서 쓴 채팅 전부만 보고 "
+    "신고·고소 단계를 정한다. '멤버별 채팅' 에는 멤버마다 칸이 나뉘어 있고, 질문마다 정해진 멤버의 칸만 본다. "
+    "다른 멤버의 칸은 판단에 쓰지 않는다. '예시 멤버' 는 정답이 붙은 다른 판의 멤버다."
+)
+MEMBER_RULES = """\
+3단계 (고소까지 가면 신고도 한다)
+- 0 신고하지 않음 · 고소하지 않음: 정상 채팅뿐, 대상 없는 혼잣말 욕설(아 ㅅㅂ 내 실수), 욕설 없는 거친 말 한 번, 말리는 말(그만해라, 말 좀 곱게 하자), 분명한 장난, 정상 킬뎃 정보(상대 다리 4/0), 게임 안의 '죽인다'(바론 죽인다 가자).
+- 1 신고함 · 고소하지 않음: 특정인에게 욕설을 함, 비난·조롱(킬뎃 들먹이기, 비꼼, 반어)이 두 번 이상 쌓임, 팀원 몰이(다 같이 신고하자, 다들 정글 탓), 나 아닌 사람을 향한 패드립·성희롱·협박.
+- 2 신고함 · 고소함: **나를 향한** 패드립·성희롱·협박, 또는 나를 향한 모욕이 반복됨(욕설 섞인 모욕 약 3번, 욕설 없는 비난·조롱 약 4번). 고소는 무겁다 — 잘못 고르는 것이 놓치는 것보다 해롭다.
+나를 향했는지는 내 닉네임·챔피언·포지션 낱말(서폿 등)·'너' 로 부른 것으로 본다. 대상을 생략한 욕설이 나를 공격하던 말 바로 뒤에 이어지면 나를 향한 말이다.
+협박: 같은 사람을 공격하던 중에 '끝나고 보자', '각오해라', '닉 기억해둔다', '어디 사는지 찾아낸다', '너 진짜 죽인다' 를 하면 협박이다."""
+MEMBER_CRITERIA = [
+    "0 신고하지 않음 · 고소하지 않음: 정상 채팅, 혼잣말 욕설, 거친 말 한 번, 말리는 말, 장난, 게임 안의 말",
+    "1 신고함 · 고소하지 않음: 특정인에게 욕설·몰이, 비난·조롱이 쌓임, 나 아닌 사람을 향한 고강도 표현",
+    "2 신고함 · 고소함: 나를 향한 패드립·성희롱·협박, 또는 나를 향한 모욕의 반복",
+]
+MEMBER_EXAMPLE_CHARS_VAR = "CLEAN_CHAT_JEV_MEMBER_EXAMPLE_CHARS"  # 예시 멤버 글자 수 상한 (기본: 전부)
+_AGREE_ONLY = ("맞장구", "가담", "동조")  # 데모에서 판단하지 않는 신고 사유 → 예시에서 뺀다
+
+
+def member_verdict(report: bool, complaint: bool) -> int:
+    """정답 라벨 → 3단계. 고소면 신고도 한다."""
+    return 2 if complaint else 1 if report else 0
+
+
+def members_state(
+    groups: dict[str, list[ChatMessage]], labels: dict[str, str], players: list[Player], my_name: str
+) -> dict[str, Any]:
+    """groups: 질문 이름(m0, m1 …) → 그 멤버의 채팅, labels: 질문 이름 → 멤버 표시 `불꽃남자(징크스, 우리 팀)`."""
+    me = next((p for p in players if p.is_me or p.name == my_name), None)
+    return {
+        "과제": MEMBER_TASK,
+        "판단 기준": MEMBER_RULES,
+        "문장 등급 기준": LEVEL_RULES,
+        "예시 멤버 (멤버와 그 채팅 → 정답)": _member_examples(),
+        "나": _player_line(me, me) if me else my_name,
+        "멤버별 채팅": {f"{key} = {labels[key]}": member_lines(lines) for key, lines in groups.items()},
+    }
+
+
+def members_questions(labels: dict[str, str]) -> dict[str, dict[str, Any]]:
+    return {
+        key: {
+            "type": "score",
+            "instructions": f"'멤버별 채팅' 의 '{key} = {who}' 칸의 채팅만 보고 이 멤버의 단계를 정한다. 다른 칸은 보지 않는다.",
+            "criteria": MEMBER_CRITERIA,
+        }
+        for key, who in labels.items()
+    }
+
+
+def member_label(speaker: str, champion: str | None, players: list[Player], my_name: str) -> str:
+    me = next((p for p in players if p.is_me or p.name == my_name), None)
+    member = next((p for p in players if p.name == speaker), None) or Player(name=speaker, champion=champion)
+    return _player_line(member, me)
+
+
+def member_lines(lines: list[ChatMessage]) -> str:
+    """`00:15 팀: 정글 뭐하냐` — 시간은 이 멤버의 첫 채팅 기준."""
+    start = lines[0].ts if lines else 0.0
+    out = []
+    for m in lines:
+        sec = max(0, int(m.ts - start))
+        out.append(f"{sec // 60:02d}:{sec % 60:02d} {'전체' if m.channel.value == 'all' else '팀'}: {m.text_norm}")
+    return "\n".join(out)
+
+
+@cache
+def _member_examples() -> list[str]:
+    """예시 멤버 전부(제외 목록 빼고). 신고 멤버와 정상 멤버를 번갈아 넣어, 상한을 두면 한쪽으로 치우치지 않게 한다."""
+    limit = int(_float_env(MEMBER_EXAMPLE_CHARS_VAR, 0)) or None
+    rows = [m for m in _examples().MEMBERS if m[0] not in _excluded]
+    positive = [m for m in rows if m[3]]
+    negative = [m for m in rows if not m[3] and m[5]] + [m for m in rows if not m[3] and not m[5]]
+    ordered = [m for pair in zip_longest(positive, negative) for m in pair if m is not None]
+    out, total = [], 0
+    for _, _, text, report, complaint, _, why in ordered:
+        verdict = MEMBER_CRITERIA[member_verdict(report, complaint)].split(":")[0]
+        item = f"{text}\n정답: {verdict}" + (f" ({why})" if why else "")
+        if limit is not None and total + len(item) > limit:
+            break
+        out.append(item)
+        total += len(item)
+    return out
+
+
+def build_member_examples(source_dir: Path = SOURCE_DIR) -> list[tuple[str, str, str, bool, bool, bool, str]]:
+    """라벨 게임 → 멤버별 예시. 맞장구·동조로만 신고된 멤버는 뺀다 (데모에서 판단하지 않음)."""
+    from clean_chat.modules.analyze.judge_evaluate import to_request  # 순환 import 를 피하려고 함수 안에서
+
+    rough = (*lexicon.PROFANITY, *lexicon.FAMILY_INSULT, *lexicon.SEXUAL)
+    out: list[tuple[str, str, str, bool, bool, bool, str]] = []
+    for name in GAME_SOURCES:
+        path = source_dir / name
+        for line in _lines(path) if path.exists() else []:
+            game = json.loads(line)
+            if "labels" not in game:
+                continue
+            req = to_request(game)
+            me = next((p for p in req.players if p.is_me or p.name == req.my_name), None)
+            by: dict[str, list[ChatMessage]] = {}
+            for m in req.messages:
+                if not m.is_me and m.speaker != req.my_name:
+                    by.setdefault(m.speaker, []).append(m)
+            for speaker, msgs in by.items():
+                label = (game.get("labels") or {}).get(speaker) or {}
+                why = label.get("reason", "")
+                if label and any(w in why for w in _AGREE_ONLY):
+                    continue
+                member = next((p for p in req.players if p.name == speaker), Player(name=speaker))
+                head = f"나 = {_player_line(me, me) if me else req.my_name} · 이 멤버 = {_player_line(member, me)}"
+                hard = any(
+                    any(w in m.text_norm for w in rough)
+                    or lexicon.BLAME.search(m.text_norm)
+                    or lexicon.KILL_TALK.search(m.text_norm)
+                    for m in msgs
+                )
+                out.append(
+                    (
+                        name,
+                        game["id"],
+                        f"{head}\n{member_lines(msgs)}",
+                        bool(label.get("report")),
+                        bool(label.get("complaint")),
+                        bool(hard),
+                        why,
+                    )
+                )
+    return out
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -54,6 +54,7 @@ QLabel#rawLog {background:#F7F8FA;border:1px solid #DDE1E6;border-radius:8px;pad
   font-family:Menlo,Consolas,monospace;font-size:13px;}
 QLabel#badgeHigh {background:#FCE9E2;color:#B4441A;border-radius:9px;padding:2px 8px;font-size:11px;font-weight:700;}
 QLabel#badgeNormal {background:#FFF3D6;color:#7A5300;border-radius:9px;padding:2px 8px;font-size:11px;font-weight:700;}
+QLabel#badgeClean {background:#EEF0F3;color:#5B636E;border-radius:9px;padding:2px 8px;font-size:11px;font-weight:700;}
 QLabel#warnTitle {color:#8F3412;font-size:15px;font-weight:700;}
 QLabel#warnBody {color:#3F2A20;font-size:12px;}
 QLabel#warnNo {color:#B4441A;font-weight:700;font-size:13px;}

@@ -67,7 +67,11 @@ def test_clean_sample_shows_everything_and_reports_nothing(all_fallback):
     events = _run("clean")
     incs = _incidents(events)
     assert incs and all(i["decision"]["action"] == "show" for i in incs)
-    assert _post_game(events) == {"session_id": _post_game(events)["session_id"], "reports": [], "complaints": []}
+    result = _post_game(events)
+    assert (result["reports"], result["complaints"]) == ([], [])
+    assert result["members"] and not any(
+        m["report"] or m["complaint"] for m in result["members"]
+    )  # 멤버별 판단: 모두 신고 안 함
     calls = [e for e in events if e["event"] == "call"]
     assert {c["mode"] for c in calls} == {"fallback"}
     assert not [c for c in calls if c["module"] in ("rewrite", "report")]  # 조건이 안 맞으면 부르지 않음

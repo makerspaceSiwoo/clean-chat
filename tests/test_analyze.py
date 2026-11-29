@@ -16,6 +16,7 @@ from clean_chat.modules.analyze import (
     judge,
     judge_evaluate,
     judge_model,
+    member_judge,
     model,
     precedents,
     train,
@@ -1013,6 +1014,9 @@ def test_jev_examples_hold_all_labeled_data():
     assert list(jev_examples.SENTENCES) == sentences and list(jev_examples.GAMES) == games
     assert {s[0] for s in sentences} >= {"train_indep.csv", "train_aug.csv", "dev_eval.csv", "blind_eval.csv"}
     assert {g[0] for g in games} == {"judge_games.jsonl", "judge_blind_games.jsonl"} and len(games) == 306
+    members = jev_prompt.build_member_examples()
+    assert list(jev_examples.MEMBERS) == members
+    assert not any(any(w in m[6] for w in ("맞장구", "가담", "동조")) for m in members)  # 데모: 맞장구·동조 제외
 
 
 def test_exclude_sources_removes_examples_for_fair_evaluation():
@@ -1064,3 +1068,93 @@ def test_judge_retries_smaller_then_falls_back(monkeypatch):
     result = judge.judge(req)
     assert len(sizes) == 2 and sizes[1] < sizes[0]  # 예시 게임을 줄여 한 번 더
     assert result.version == judge.VERSION and result.speakers[0].report  # 그래도 안 되면 규칙
+
+
+# ── 멤버별 판단 (게임 종료 후: 멤버의 문장만 → 3단계) ─────────────────
+def _session(messages: list[ChatMessage]):
+    from clean_chat.core.policy import decide_incoming
+    from clean_chat.core.schemas import GameSession, Incident
+
+    incidents = []
+    for msg in messages:
+        analysis = impl.run(AnalyzeRequest(message=msg, players=ROSTER))
+        incidents.append(Incident(msg=msg, analysis=analysis, decision=decide_incoming(msg, analysis)))
+    return GameSession(id="g1", started_at=0.0, players=ROSTER, incidents=incidents)
+
+
+def test_member_judge_asks_jev_once_with_each_member_alone(monkeypatch):
+    """한 판에 Jev 1번. 멤버마다 칸을 나눠 그 멤버의 채팅만 넣고, 멤버마다 3단계 질문 하나."""
+    _jev_on(monkeypatch)
+    session = _session(
+        [
+            _chat(0, 0, "불꽃남자", "정글 뭐하냐"),
+            _chat(1, 10, "밤하늘별", "다들 화이팅"),
+            _chat(2, 20, "불꽃남자", "서폿 니애미"),
+            _chat(3, 30, "초코우유", "탑 개못하네 트롤이냐"),
+        ]
+    )
+    calls = []
+
+    def fake(state, questions, timeout):
+        calls.append((state, questions))
+        level = {"불꽃남자": [0.02, 0.08, 0.9], "밤하늘별": [0.95, 0.04, 0.01], "초코우유": [0.1, 0.85, 0.05]}
+        cells = state["멤버별 채팅"]
+        out = {}
+        for key in questions:
+            cell = next(k for k in cells if k.startswith(f"{key} = "))
+            out[key] = _score(level[cell.split(" = ")[1].split("(")[0]])
+        return out
+
+    monkeypatch.setattr(jev, "decide", fake)
+    members = member_judge.judge_members(session, "나")
+    assert len(calls) == 1 and all(q["type"] == "score" and len(q["criteria"]) == 3 for q in calls[0][1].values())
+    cells = calls[0][0]["멤버별 채팅"]
+    flame = next(v for k, v in cells.items() if "불꽃남자" in k)
+    assert "정글 뭐하냐" in flame and "서폿 니애미" in flame and "다들 화이팅" not in flame  # 그 멤버의 말만
+    got = {m.speaker: (m.report, m.complaint, m.source, len(m.messages)) for m in members}
+    assert got == {
+        "불꽃남자": (True, True, "jev", 2),
+        "밤하늘별": (False, False, "jev", 1),
+        "초코우유": (True, False, "jev", 1),
+    }
+    assert [m.speaker for m in members] == ["불꽃남자", "밤하늘별", "초코우유"]  # 처음 말한 순서
+    assert members[0].complaint_score == 0.9 and members[0].report_score == 0.98
+
+
+def test_member_judge_falls_back_to_realtime_decisions(monkeypatch):
+    session = _session([_chat(0, 0, "불꽃남자", "서폿 니애미"), _chat(1, 10, "밤하늘별", "다들 화이팅")])
+    members = member_judge.judge_members(session, "나")  # Jev 꺼짐 (autouse)
+    got = {m.speaker: (m.report, m.complaint, m.source) for m in members}
+    assert got == {"불꽃남자": (True, True, "rules"), "밤하늘별": (False, False, "rules")}
+    _jev_on(monkeypatch)
+
+    def down(*_a, **_k):
+        raise jev.JevError(500, "server")
+
+    monkeypatch.setattr(jev, "decide", down)
+    assert [m.source for m in member_judge.judge_members(session, "나")] == ["rules", "rules"]
+
+
+def test_post_game_uses_member_judgment_and_attaches_member_evidence(monkeypatch):
+    """Jev 가 멤버 전체 문장으로 신고라고 하면, 실시간 표시가 없어도 그 멤버의 거친 말이 증거가 된다."""
+    from clean_chat.core.game import PostGameBatch
+    from clean_chat.core.modules import ModuleSet
+    from clean_chat.core.schemas import MemberJudgment, ReportKind
+
+    session = _session([_chat(0, 0, "불꽃남자", "탑 0/6/0 ㅋㅋ"), _chat(1, 10, "불꽃남자", "아 ㅅㅂ", "아 시발")])
+    assert not any(inc.decision.report for inc in session.incidents)  # 실시간으로는 신고 표시가 없다
+    seen = []
+
+    def fake_report(req):
+        seen.append((req.kind, req.judged, [m.id for m in req.evidence]))
+        from clean_chat.core.schemas import ReportDraft
+
+        return ReportDraft(kind=req.kind, speaker=req.speaker, champion=req.champion, text="초안", incident_ids=[])
+
+    def fake_judge(sess, my_name):
+        lines = [inc.msg for inc in sess.incidents]
+        return [MemberJudgment(speaker="불꽃남자", champion="징크스", messages=lines, report=True, source="jev")]
+
+    result = PostGameBatch(ModuleSet({"report": fake_report}), judge=fake_judge).run(session)
+    assert [m.speaker for m in result.members] == ["불꽃남자"] and len(result.reports) == 1 and not result.complaints
+    assert seen == [(ReportKind.REPORT, True, ["C1"])]  # 거친 말(L1 이상) 기록이 증거

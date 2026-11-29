@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 from clean_chat.core.config import resolve_repo_path
-from clean_chat.core.schemas import GamePhase, GameSession, Incident, PostGameResult, ReportDraft
+from clean_chat.core.schemas import GamePhase, GameSession, Incident, MemberJudgment, PostGameResult, ReportDraft
 from clean_chat.ui.client_widgets import STYLE, SelectCard, Switch, button, card, heading, label, restyle, scroll_page
 from clean_chat.ui.complaint import ComplaintEditor, quote
 
@@ -72,6 +72,11 @@ def styled(widget: QWidget, role: str) -> QWidget:
     widget.setObjectName(role)
     widget.setAttribute(Qt.WA_StyledBackground)
     return widget
+
+
+def member_label(member: MemberJudgment) -> str:
+    """멤버 카드 이름. 신고 초안의 target_label 과 같은 꼴이라 같은 사람의 초안과 짝지어진다."""
+    return f"{member.speaker} ({member.champion})" if member.champion else member.speaker
 
 
 def target_label(draft: ReportDraft) -> str:
@@ -438,6 +443,11 @@ class ClientWindow(QMainWindow):
         self.result_content = QWidget()
         self.result_layout.addWidget(self.result_content)
         users: dict[str, list[ReportDraft | None]] = {}
+        # 멤버별 판단이 있으면 말한 멤버 전원을 카드로 보여 준다 (고소 → 신고 → 신고 안 함 순). 예전 결과는 신고 대상만
+        members = sorted(result.members if result else [], key=lambda m: -(m.report + m.complaint))
+        self.members: dict[str, MemberJudgment] = {member_label(m): m for m in members}
+        for name in self.members:
+            users[name] = [None, None]
         for draft in result.reports if result else []:
             users.setdefault(target_label(draft), [None, None])[0] = draft
         for draft in result.complaints if result else []:
@@ -449,7 +459,12 @@ class ClientWindow(QMainWindow):
             self.result_title.setText("신고 메시지")
         else:
             self.result_meta.setText(f"게임 종료 후 자동으로 열림 · {game_title(result.session_id)}")
-            self.result_title.setText(f"나에게 욕설한 유저 {len(self.users)}명")
+            if self.members:
+                reported = sum(m.report for m in members)
+                sued = sum(m.complaint for m in members)
+                self.result_title.setText(f"멤버 {len(members)}명 · 신고 {reported}명 · 고소 후보 {sued}명")
+            else:
+                self.result_title.setText(f"나에게 욕설한 유저 {len(self.users)}명")
         if not self.users:
             empty = QVBoxLayout(self.result_content)
             empty.setContentsMargins(0, 0, 0, 0)
@@ -478,7 +493,13 @@ class ClientWindow(QMainWindow):
 
         detail = QVBoxLayout()
         detail.setSpacing(14)
-        detail.addWidget(heading("원문 기록", "게임 중에는 가려졌던 메시지"))
+        if self.members:
+            detail.addWidget(heading("전체 채팅", "이 멤버가 이번 게임에서 쓴 채팅 전부 · ▶ 는 신고·고소 증거"))
+        else:
+            detail.addWidget(heading("원문 기록", "게임 중에는 가려졌던 메시지"))
+        self.verdict = label("", "muted")
+        self.verdict.setWordWrap(True)
+        detail.addWidget(self.verdict)
         self.raw_log = label("", "rawLog")
         self.raw_log.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
         detail.addWidget(self.raw_log)
@@ -507,17 +528,27 @@ class ClientWindow(QMainWindow):
 
     def _user_card(self, speaker: str, rep: ReportDraft | None, comp: ReportDraft | None) -> SelectCard:
         draft = rep or comp
+        member = self.members.get(speaker)
         card_button = SelectCard(f"{speaker} 신고 대상 선택")
         self.user_cards.append(card_button)
         inner = QVBoxLayout(card_button)
         inner.setContentsMargins(14, 12, 14, 12)
         inner.setSpacing(4)
         top = QHBoxLayout()
-        top.addWidget(label(draft.speaker, "value"), 1)
-        top.addWidget(label("수위 높음" if comp else "보통", "badgeHigh" if comp else "badgeNormal"))
+        top.addWidget(label(member.speaker if member else draft.speaker, "value"), 1)
+        if member is not None:
+            badge = ("신고 · 고소", "badgeHigh") if comp or member.complaint else ("신고", "badgeNormal")
+            if not (draft or member.report):
+                badge = ("신고 안 함", "badgeClean")
+            top.addWidget(label(*badge))
+        else:
+            top.addWidget(label("수위 높음" if comp else "보통", "badgeHigh" if comp else "badgeNormal"))
         inner.addLayout(top)
-        champion = draft.champion or next((m.champion for m in draft.evidence if m.champion), "")
-        count = f"욕설 {len(draft.incident_ids)}건"
+        if member is not None:
+            champion, count = member.champion or "", f"채팅 {len(member.messages)}줄"
+        else:
+            champion = draft.champion or next((m.champion for m in draft.evidence if m.champion), "")
+            count = f"욕설 {len(draft.incident_ids)}건"
         inner.addWidget(label(f"{champion} · {count}" if champion else count, "caption"))
         card_button.clicked.connect(lambda: self._select_user(speaker))
         return card_button
@@ -528,9 +559,20 @@ class ClientWindow(QMainWindow):
             card_widget.setChecked(card_widget.accessibleName() == f"{speaker} 신고 대상 선택")
         rep, comp = self.users[speaker]
         draft = rep or comp
-        self.raw_log.setText("\n".join(quote(msg) for msg in draft.evidence) or "저장된 원문이 없습니다.")
-        self.message.setPlainText(draft.text)
+        member = self.members.get(speaker)
+        if member is not None:
+            # 멤버 카드: 전체 채팅을 보여 주고, 신고·고소 초안이 증거로 쓴 줄에 ▶ 를 붙인다
+            cited = {m.id for d in (rep, comp) if d for m in d.evidence}
+            lines = [("▶ " if m.id in cited else "   ") + quote(m) for m in member.messages]
+            self.raw_log.setText("\n".join(lines) or "저장된 채팅이 없습니다.")
+            self.verdict.setText(member.reason)
+            self.verdict.show()
+        else:
+            self.raw_log.setText("\n".join(quote(msg) for msg in draft.evidence) or "저장된 원문이 없습니다.")
+            self.verdict.hide()
+        self.message.setPlainText(draft.text if draft else "신고할 내용이 없습니다.")
         self.btn_copy.setText("신고 메시지 복사")
+        self.btn_copy.setEnabled(rep is not None)
         self.btn_complaint.setVisible(comp is not None)
 
     def copy_report(self) -> None:
