@@ -1,5 +1,6 @@
 """클라이언트·오버레이·엔진을 연결한다. 화면 변경은 Qt 이벤트 루프에서 처리한다."""
 
+import os
 import sys
 import threading
 from pathlib import Path
@@ -8,7 +9,17 @@ from PySide6.QtCore import QLockFile, QObject, QSettings, Slot
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QDialog
 
-from clean_chat.core.config import clear_llm_settings, current_llm_key, save_llm_settings, settings
+from clean_chat.core.config import (
+    DEFAULT_NAME,
+    clean_name,
+    clear_jev_key,
+    clear_llm_settings,
+    current_jev_key,
+    current_llm_key,
+    save_jev_key,
+    save_llm_settings,
+    settings,
+)
 from clean_chat.core.engine import Engine
 from clean_chat.core.grabber import ScreenGrabber
 from clean_chat.core.pipeline import Pipelines
@@ -49,6 +60,9 @@ class App(QObject):
         self.client.set_llm_state(current_llm_key(settings.llm_env))
         self.client.llm_save_requested.connect(self.save_llm)
         self.client.llm_clear_requested.connect(self.clear_llm)
+        self.client.set_jev_state(current_jev_key(settings.llm_env))
+        self.client.jev_save_requested.connect(self.save_jev)
+        self.client.jev_clear_requested.connect(self.clear_jev)
         self.sampler = None
         self.armed = False
         self.session_started = False
@@ -86,7 +100,7 @@ class App(QObject):
 
     @Slot()
     def save_name(self) -> None:
-        settings.my_name = self.client.my_name.text().strip() or "나"
+        settings.my_name = clean_name(self.client.my_name.text()) or DEFAULT_NAME
         self.preferences.setValue("player/name", settings.my_name)
 
     @Slot(str)
@@ -108,6 +122,26 @@ class App(QObject):
             return
         self.client.set_llm_state(current_llm_key(settings.llm_env))
         self.client.notify("AI 설정을 지웠습니다 · 로컬 규칙만 사용합니다")
+
+    @Slot(str)
+    def save_jev(self, api_key: str) -> None:
+        try:
+            save_jev_key(api_key, settings.llm_env)
+        except (OSError, ValueError) as exc:
+            self.client.notify(f"Jev 키를 저장하지 못했습니다 · {exc}")
+            return
+        self.client.set_jev_state(current_jev_key(settings.llm_env))
+        self.client.notify("Jev 키를 저장했습니다 · 바로 적용됩니다")
+
+    @Slot()
+    def clear_jev(self) -> None:
+        try:
+            clear_jev_key(settings.llm_env)
+        except OSError as exc:
+            self.client.notify(f"Jev 키를 지우지 못했습니다 · {exc}")
+            return
+        self.client.set_jev_state(current_jev_key(settings.llm_env))
+        self.client.notify("Jev 키를 지웠습니다 · 이 PC의 모델·규칙으로 판단합니다")
 
     @Slot()
     def set_strength(self) -> None:
@@ -281,7 +315,7 @@ def single_instance(path: Path) -> bool:
 
 
 def prepare() -> bool:
-    """중복 실행 확인 + 첫 실행 준비(Gemini API 키 입력, analyze 모델 내려받기). 시작하면 안 되면 False."""
+    """중복 실행 확인 + 첫 실행 준비(Gemini·Jev API 키 입력, analyze 모델 내려받기). 시작하면 안 되면 False."""
     from clean_chat.core import setup
 
     qt = QApplication.instance() or QApplication(sys.argv)
@@ -289,7 +323,12 @@ def prepare() -> bool:
     if not single_instance(settings.store_dir / "app.lock"):
         print("Clean Chat 이 이미 실행 중입니다.", file=sys.stderr)
         return False
-    if setup.needed():
+    from clean_chat.core.config import name_ready
+    from clean_chat.ui.setup import saved_name
+
+    # 소환사명이 없으면 실제 게임에서 나를 찾지 못한다 (고소 후보는 나를 향한 말에만) → 준비 화면에서 받는다
+    need_name = not name_ready(saved_name()) and not os.environ.get(setup.SKIP_ENV)
+    if setup.needed() or need_name:
         from clean_chat.ui.setup import SetupDialog
 
         if SetupDialog().exec() != QDialog.Accepted:

@@ -15,12 +15,16 @@
          신고 권고 · 고소 후보를 정한다. 1~5초 (5초 이상이면 화면에서 로딩 창).
 
 흐름으로 보는 것: 반복(누적 점수), 맞장구("ㅇㅈ 정글 차이")로 가담, 여러 명의 몰이, 말리는 말("그만해라")은 가해가 아님.
-점수는 학습된 확률이 아니라 가중치를 더한 값이다. 상수는 게임 단위 데이터(fixtures/analyze/judge_games.jsonl 의 train)로
+판단 방식(mode): 기본 "auto" 는 키가 있으면 TypeSafe Jev 가 유저마다 0~3 단계(0 문제없음 · 1 경미 · 2 신고 권고 ·
+3 고소 후보)를 정하고(규칙·예시 게임 전부를 상태로 넣는다, jev_prompt.py), 없거나 실패하면 "hybrid"(규칙 + 자체 모델)로 돈다.
+근거(evidence)·이유·판례 대조는 어느 방식이든 아래 규칙으로 모은다.
+규칙 점수는 학습된 확률이 아니라 가중치를 더한 값이다. 상수는 게임 단위 데이터(fixtures/analyze/judge_games.jsonl 의 train)로
 맞췄고 judge_evaluate.py 로 잰다.
 """
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 from collections import defaultdict
@@ -29,7 +33,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from clean_chat.core.schemas import Analysis, AnalyzeRequest, ChatMessage, GameSession, HarmType, Level, Player
-from clean_chat.modules.analyze import impl, judge_model, lexicon, precedents
+from clean_chat.modules.analyze import impl, jev, jev_prompt, judge_model, lexicon, precedents
 from clean_chat.modules.analyze.champions import roles_of
 
 VERSION = "judge-0.2"
@@ -52,8 +56,15 @@ SELF_TALK = re.compile(r"(^|\s)(내가|내|나|제가)(\s|$)|내\s?(실수|잘�
 VEILED_THREAT_SEC = 900.0  # 암시적 협박을 "앞서 공격하던 사람에게 한 말"로 보는 시간
 FOLLOW_UP_SEC = 600.0  # 대상을 생략한 욕설을 "앞서 공격하던 사람에게 이어서 한 말"로 보는 시간
 MODEL_THRESHOLD = 0.5  # judge 모델 점수가 이 이상이면 그 판단(신고 권고·고소 후보)으로 본다
-# hybrid(기본): 신고 권고 = 규칙 또는 모델, 고소 후보 = 규칙 / rules: 규칙만 / model: 모델만 (비교용)
-Mode = Literal["hybrid", "rules", "model"]
+# auto(기본): 키가 있으면 jev, 없거나 실패하면 hybrid / jev: Jev 가 신고 권고·고소 후보를 정함 (실패하면 hybrid)
+# hybrid: 신고 권고 = 규칙 또는 자체 모델, 고소 후보 = 규칙 / rules: 규칙만 / model: 자체 모델만 (비교용)
+Mode = Literal["auto", "jev", "hybrid", "rules", "model"]
+JEV_REPORT_LEVEL = 2  # Jev 유저 등급이 이 이상일 확률 = report 점수
+JEV_COMPLAINT_LEVEL = 3  # 이 단계일 확률 = complaint 점수
+JEV_SIZE_ERRORS = frozenset(
+    {400, 413, 422}
+)  # 요청이 너무 길어 거절됐을 수 있는 응답 → 예시 게임을 절반으로 줄여 한 번 더
+logger = logging.getLogger(__name__)
 DEFEND = re.compile(r"그만|적당히|선\s?넘|곱게|조용히|하지\s?마|싸우지|신경\s?쓰지")
 
 
@@ -101,12 +112,14 @@ class Judgment(BaseModel):
     version: str = VERSION
 
 
-def judge(req: JudgeRequest, index: precedents.PrecedentIndex | None = None, mode: Mode = "hybrid") -> Judgment:
+def judge(req: JudgeRequest, index: precedents.PrecedentIndex | None = None, mode: Mode = "auto") -> Judgment:
     """전체 대화 → 화자별 판단. index 는 판례 색인(없으면 기본 파일, 그것도 없으면 요건 점검표만).
 
     순서: ① 메시지마다 실시간 필터 결과로 근거를 모은다 → ② 유저별 누적 점수·흐름 규칙으로 판단한다
-    → ③ judge 모델(judge_model.py, `models/analyze-judge/`)이 그 유저가 쓴 채팅을 모아 읽고 낸 점수로 신고 권고를 보완한다.
-    모델 파일이 없으면 규칙만으로 돈다. 고소 후보는 모델을 쓰지 않고 규칙으로만 정한다 (README "대화 판단").
+    → ③ Jev 가 그 판의 대화 전체를 읽고 유저마다 0~3 단계를 정한다 (mode auto·jev, 키가 있을 때).
+    Jev 를 못 쓰면 judge 모델(judge_model.py, `models/analyze-judge/`)이 그 유저가 쓴 채팅을 모아 읽고 낸 점수로
+    신고 권고를 보완한다(hybrid). 모델 파일도 없으면 규칙만으로 돈다. hybrid 의 고소 후보는 규칙으로만 정한다.
+    근거를 모을 때 실시간 결과(analyses)가 없는 메시지는 로컬 판단(impl.run_local)으로 다시 본다 (메시지마다 Jev 를 부르지 않게).
     """
     me = next((p for p in req.players if p.is_me or p.name == req.my_name), None) or Player(
         name=req.my_name, is_me=True
@@ -123,7 +136,7 @@ def judge(req: JudgeRequest, index: precedents.PrecedentIndex | None = None, mod
             continue
         champions.setdefault(msg.speaker, msg.champion)
         totals[msg.speaker] += 1
-        analysis = req.analyses.get(msg.id) or impl.run(
+        analysis = req.analyses.get(msg.id) or impl.run_local(
             AnalyzeRequest(message=msg, history=req.messages[max(0, i - HISTORY) : i], players=req.players)
         )
         found = _follow_up(msg, analysis, by_speaker.get(msg.speaker, []), me) or _direct(msg, analysis, me)
@@ -149,15 +162,23 @@ def judge(req: JudgeRequest, index: precedents.PrecedentIndex | None = None, mod
         _summarize(s, champions.get(s), items, attackers, index, totals[s], s in joiners)
         for s, items in by_speaker.items()
     ]
-    version = VERSION
-    scores = judge_model.predict(req.messages, req.players, me.name) if mode != "rules" else {}
+    version, effective = VERSION, mode
+    scores: dict[str, dict[str, float]] = {}
+    if mode in ("auto", "jev"):
+        scores = _jev_scores(req, me.name, champions) if jev.enabled() else {}
+        effective = "jev" if scores else "hybrid"  # Jev 를 못 쓰면 기존 방식 (규칙 + 자체 모델)
+        if scores:
+            version = f"{VERSION}+{jev.model_name()}+{jev_prompt.VERSION}"
+    if effective in ("hybrid", "model"):
+        scores = judge_model.predict(req.messages, req.players, me.name)
+        if scores:
+            version = f"{VERSION}+{judge_model.version()}"
     if scores:
-        version = f"{VERSION}+{judge_model.version()}"
         known = {j.speaker: j for j in result}
         result = []
         for speaker in {**dict.fromkeys(known), **dict.fromkeys(scores)}:
             base = known.get(speaker) or _empty(speaker, champions.get(speaker), totals[speaker])
-            merged = _with_model(base, scores.get(speaker, {}), mode)
+            merged = _with_model(base, scores.get(speaker, {}), effective)
             if merged.evidence or merged.report:
                 result.append(merged)
     return Judgment(my_name=me.name, speakers=sorted(result, key=lambda j: (-j.report, -j.score)), version=version)
@@ -181,22 +202,65 @@ def _empty(speaker: str, champion: str | None, total_messages: int) -> SpeakerJu
     )
 
 
-def _with_model(base: SpeakerJudgment, scores: dict[str, float], mode: Mode) -> SpeakerJudgment:
-    """규칙 판단에 모델 점수를 합친다. hybrid 는 신고 권고만 "규칙 또는 모델", model 은 모델만 따른다."""
+def _jev_scores(req: JudgeRequest, my_name: str, champions: dict[str, str | None]) -> dict[str, dict[str, float]]:
+    """Jev 한 번 호출 → 유저별 {"report": P(2단계 이상), "complaint": P(3단계), "level": 기대 단계}. 실패하면 빈 dict.
+
+    요청이 너무 길어 거절되면(JEV_SIZE_ERRORS) 예시 게임을 절반으로 줄여 한 번 더 부른다.
+    """
+    users = judge_model.speakers(req.messages, my_name)
+    if not users:
+        return {}
+    # 고소 후보는 나를 부른 말에만 → 나의 챔피언을 모르면 내가 친 채팅에서 찾아 명단에 넣는다
+    players = jev_prompt.with_me(req.players, jev_prompt.resolve_me(req.players, my_name, req.messages))
+    questions = jev_prompt.judge_questions(users, players, champions, my_name)
+    limit: int | None = None
+    for attempt in range(2):
+        try:
+            state = jev_prompt.judge_state(req.messages, players, my_name, max_game_chars=limit)
+            answers = jev.decide(state, questions, timeout=jev_prompt.judge_timeout())
+            break
+        except jev.JevError as error:
+            if attempt == 0 and error.status_code in JEV_SIZE_ERRORS:
+                limit = jev_prompt.game_examples_chars() // 2
+                logger.warning("Jev 거절 (%s) → 예시 게임을 %d자로 줄여 다시 시도", error, limit)
+                continue
+            logger.warning("Jev 실패 (%s) → 기존 방식", error)
+            return {}
+        except Exception as error:  # 네트워크·시간 초과·응답 형식 오류
+            logger.warning("Jev 실패 (%s: %s) → 기존 방식", type(error).__name__, error)
+            return {}
+    else:
+        return {}
+    out: dict[str, dict[str, float]] = {}
+    for i, user in enumerate(users):
+        answer = answers[f"u{i}"]
+        probs = jev.level_probabilities(answer, len(jev_prompt.JUDGE_CRITERIA))
+        out[user] = {
+            "report": round(sum(probs[JEV_REPORT_LEVEL:]), 4),
+            "complaint": round(sum(probs[JEV_COMPLAINT_LEVEL:]), 4),
+            "level": round(float(answer.get("score", 0.0)), 4),
+        }
+    return out
+
+
+def _with_model(base: SpeakerJudgment, scores: dict[str, float], mode: str) -> SpeakerJudgment:
+    """규칙 판단에 모델 점수를 합친다. hybrid 는 신고 권고만 "규칙 또는 모델", model·jev 는 모델(Jev)만 따른다."""
     said_report = scores.get("report", 0.0) >= MODEL_THRESHOLD
     said_complaint = scores.get("complaint", 0.0) >= MODEL_THRESHOLD
-    # hybrid: 신고 권고는 규칙 또는 모델, 고소 후보는 규칙만 (모델의 고소 후보 판단은 오탐이 많았다 — README)
-    complaint = said_complaint if mode == "model" else base.complaint_candidate
-    report = (said_report if mode == "model" else base.report or said_report) or complaint
+    alone = mode in ("model", "jev")
+    # hybrid: 신고 권고는 규칙 또는 모델, 고소 후보는 규칙만 (자체 모델의 고소 후보 판단은 오탐이 많았다 — README)
+    complaint = said_complaint if alone else base.complaint_candidate
+    report = (said_report if alone else base.report or said_report) or complaint
     reasons = list(base.reasons)
+    who = "Jev 가" if mode == "jev" else "대화 흐름 모델이"
+    if mode == "jev" and "level" in scores:
+        reasons.append(f"Jev 유저 등급 {scores['level']:.1f} (0 문제없음 · 1 경미 · 2 신고 권고 · 3 고소 후보)")
     if said_report and not base.report:
-        reasons.append(
-            f"대화 흐름 모델이 신고 권고로 판단 (점수 {scores['report']:.2f}) — 한 문장씩으로는 잡히지 않은 표현"
-        )
-    if said_complaint and not base.complaint_candidate and mode == "model":
-        reasons.append(
-            f"대화 흐름 모델이 고소 후보로 판단 (점수 {scores['complaint']:.2f}) — 근거 문장은 직접 확인 필요"
-        )
+        reasons.append(f"{who} 신고 권고로 판단 (점수 {scores['report']:.2f}) — 한 문장씩으로는 잡히지 않은 표현")
+    if base.report and not report:
+        reasons.append(f"{who} 신고 권고가 아니라고 판단 (점수 {scores.get('report', 0.0):.2f})")
+    if said_complaint and not base.complaint_candidate and alone:
+        reasons.append(f"{who} 고소 후보로 판단 (점수 {scores['complaint']:.2f}) — 근거 문장은 직접 확인 필요")
     return base.model_copy(
         update={
             "report": report,

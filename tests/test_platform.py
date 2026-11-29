@@ -60,6 +60,37 @@ def test_llm_settings_save_and_clear_keep_other_lines(tmp_path):
     assert not env_file.exists()
 
 
+def test_jev_key_save_and_clear_keep_gemini_key(tmp_path):
+    import pytest
+
+    from clean_chat.core.config import (
+        JEV_KEY,
+        clear_jev_key,
+        clear_llm_settings,
+        current_jev_key,
+        current_llm_key,
+        read_user_env,
+        save_jev_key,
+        save_llm_settings,
+    )
+
+    env_file = tmp_path / ".env"
+    environ: dict[str, str] = {}
+    with pytest.raises(ValueError):
+        save_jev_key("has space", env_file, environ)
+    save_llm_settings("gemini-key-1234", env_file, environ)
+    save_jev_key("ts_jev-key-5678", env_file, environ)
+    assert environ[JEV_KEY] == "ts_jev-key-5678" and current_jev_key(env_file, {}) == "ts_jev-key-5678"
+    assert read_user_env(env_file)["LLM_API_KEY"] == "gemini-key-1234"  # 서로의 줄을 지우지 않는다
+    assert current_jev_key(env_file, {JEV_KEY: "ts_from-env-0000"}) == "ts_from-env-0000"  # 환경 변수가 우선
+    clear_llm_settings(env_file, environ)
+    assert read_user_env(env_file) == {JEV_KEY: "ts_jev-key-5678"} and current_llm_key(env_file, {}) == ""
+    save_llm_settings("gemini-key-1234", env_file, environ)
+    clear_jev_key(env_file, environ)
+    assert JEV_KEY not in environ and current_jev_key(env_file, {}) == ""
+    assert read_user_env(env_file)["LLM_API_KEY"] == "gemini-key-1234"
+
+
 def test_desktop_entry_excludes_simulator():
     """설치 파일의 진입점(clean_chat.desktop)은 개발용 시뮬레이터를 불러오지 않고, 빌드도 시뮬레이터를 뺀다."""
     import subprocess

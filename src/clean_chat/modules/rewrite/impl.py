@@ -188,7 +188,13 @@ def _clean_output(generated: str) -> str:
     return " ".join(text.strip("\"'“”‘’").split())
 
 
+# 늘여 쓴 모음으로 감춘 낱말 ("ㅈ1111랄", "ㅅiiii발", "시iiii발", "지ㅣㅣㅣ랄"): 결과에 이런 꼴이 남으면 거친 말로 본다
+_STRETCHED = re.compile(r"[ㄱ-ㅎ][ㅣ1iIl|!]{2,}[가-힣]|[가-힣][ㅣ1iIl|!]{2,}[가-힣]")
+
+
 def _still_abusive(text: str, profanity: list[str] | None = None) -> bool:
+    if _STRETCHED.search(text):
+        return True
     folded = _fold(text)
     if any(_fold(word) in folded for word in (*_profanity_words(), *(profanity or [])) if _fold(word)):
         return True
@@ -387,13 +393,53 @@ def _request_checks(
     return failures
 
 
+def _mild(req: RewriteRequest, started: float, empty: Rewrite) -> Rewrite:
+    """L1(대상 없는 혼잣말 욕설): Gemini 가 욕설만 빼고 뜻을 살린 문장 → 실패하면 로컬에서 욕설 낱말 삭제 → 그래도 안 되면 None(숨김).
+
+    analyze 가 욕설 조각을 못 찾은 문장(우회 표기)은 로컬 삭제로 지울 수 없어서, Gemini 도 실패하면 원문을 내보내지 않고 None.
+    """
+    original, profanity = req.message.text, list(req.analysis.profanity_spans)
+    config = backend.options()
+    if config["LLM_BACKEND"] == "api":
+        roster = [p.name for p in req.players if p.name not in {"나", "본인"}]
+        known = [n for n in (req.message.speaker,) if n and n not in {*_ROLES, "나", "본인"}]
+        codec = NicknameCodec([*roster, *known], [original])
+        encoded = codec.encode(original)
+        cleaned = encoded
+        for word in sorted((codec.encode(w) for w in profanity), key=len, reverse=True):
+            cleaned = cleaned.replace(word, "") if word else cleaned
+        prompt = json.dumps({"original": encoded, "cleaned": " ".join(cleaned.split())}, ensure_ascii=False)
+        generated = backend.generate(prompt, max(0, 2.7 - (time.monotonic() - started)), config, mild=True)
+        if generated is not None:
+            clean = _clean_output(generated)
+            restored = codec.restore(clean) if codec.names else clean
+            failures = []
+            if _still_abusive(clean, profanity) or _MASKED.search(clean):
+                failures.append("욕설이 남음")
+            if len(clean) > len(encoded) + 10:
+                failures.append("원문보다 김")
+            if time.monotonic() - started >= 3:
+                failures.append("3초 제한")
+            if not failures:
+                _LOG.info("[최종] backend=api — L1 순화, %.3f초", time.monotonic() - started)
+                return Rewrite(msg_id=req.message.id, rewritten=restored, backend="api")
+            _LOG.info("[L1 API 결과 거절] %s — 로컬 삭제를 확인합니다", ", ".join(failures))
+    result = _without_profanity(original, profanity)
+    if result == " ".join(original.split()):
+        # 지운 것이 없다 = 욕설 조각을 모르는 L1(우회 표기). 원문을 그대로 내보내지 않는다
+        _LOG.info("[최종] null — 로컬에서 지울 욕설을 찾지 못한 L1 (원문을 내보내지 않음)")
+        return empty
+    _LOG.info("[최종] backend=rule — L1 욕설 낱말 삭제, 결과=%s", "있음" if result else "null (남는 말이 없음)")
+    return empty.model_copy(update={"rewritten": result})
+
+
 def run(req: RewriteRequest) -> Rewrite:
     """악성 문장의 피드백 조각만 롤 용어를 살린 담백한 문장 1개로 다듬는다 (과한 존댓말 없이).
 
     입력: RewriteRequest(message, analysis) → 출력: Rewrite(msg_id, rewritten, backend)
     예) "야 정글 ㅂㅅ아 용 먼저 치라고", feedback_spans=["용 먼저 치라고"] → "용 먼저 치자"
     예) "아 정글 ㅂㅅ 왜 안 와", feedback_spans=["왜 안 와"] → "정글 합류 부탁해요"
-    예) L1 "아 ㅅㅂ 내가 실수함", profanity_spans=["ㅅㅂ"] → "아 내가 실수함" (로컬 처리, 남는 말이 없으면 None)
+    예) L1 "아 ㅅㅂ 내가 실수함" → "아 내가 실수함" (Gemini 가 욕설만 빼고 뜻은 살림. 실패하면 로컬에서 욕설 낱말 삭제, 남는 말이 없으면 None)
     순서: 입력 검사 → 원문/욕설 제거 본문/피드백 전송 → 생성/출력 검사 → 실패 시 예비 규칙
     주의: 3초 제한. 원문/분석을 수정하지 않고, 알려진 닉네임·raw는 전송하지 않는다.
           API 실패·거절·지연 시 안전한 예비 규칙 또는 None. 원문에 없는 내용을 지어내지 않는다.
@@ -411,10 +457,7 @@ def run(req: RewriteRequest) -> Rewrite:
         _LOG.info("[최종] null — 분석 ID 불일치 또는 L0")
         return empty
     if req.analysis.level == 1:
-        # L1(대상 없는 욕설)은 자주 나온다. 외부 호출 없이 욕설만 지워서 바로 돌려준다.
-        result = _without_profanity(req.message.text, req.analysis.profanity_spans)
-        _LOG.info("[최종] backend=rule — L1 욕설 제거, 결과=%s", "있음" if result else "null (남는 말이 없음)")
-        return empty.model_copy(update={"rewritten": result})
+        return _mild(req, started, empty)
     spans = list(dict.fromkeys(s.strip() for s in req.analysis.feedback_spans if s.strip()))
     original = req.message.text
     if not spans:

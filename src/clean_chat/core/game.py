@@ -5,13 +5,15 @@
 패턴
 - 상태(State): GameStateMachine 이 지금 단계와 이번 게임 세션을 들고, 허용된 전환만 받는다.
 - 저장소(Repository): SessionRepository 로 세션을 저장·조회 (메모리 / JSONL 파일 구현을 골라 끼움).
-- 배치 처리: PostGameBatch 가 끝난 세션 전체를 한 번에 report 모듈(kind=report / complaint)로 보낸다.
-판단(신고 대상 여부 등)은 하지 않는다. 정책표(core/policy.py)가 Decision 에 표시한 report / complaint_candidate 만 따른다.
+- 배치 처리: PostGameBatch 가 끝난 세션을 멤버별로 판단(analyze 의 member_judge: 멤버마다 그 사람이 한 말 전체 →
+  신고 안 함 / 신고 / 신고 + 고소)하고, 신고·고소인 멤버마다 report 모듈(kind=report / complaint)을 부른다.
+  판단 자체는 여기서 하지 않는다. member_judge 가 Jev 를 못 쓰면 정책표(core/policy.py)의 Decision 표시를 모은다.
 """
 
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import Protocol
 
@@ -21,6 +23,7 @@ from clean_chat.core.schemas import (
     GamePhase,
     GameSession,
     Incident,
+    MemberJudgment,
     PhaseEvent,
     Player,
     PostGameResult,
@@ -144,37 +147,37 @@ class MemorySessionRepository:
 class PostGameBatch:
     """게임 종료 후 배치 처리: 세션 → 화자별 신고 문구 + 고소장 초안 (report 모듈, kind 만 다르게)."""
 
-    def __init__(self, modules: ModuleSet) -> None:
+    def __init__(
+        self, modules: ModuleSet, judge: Callable[[GameSession, str], list[MemberJudgment]] | None = None
+    ) -> None:
         self.modules = modules
+        self.judge = judge or _member_judge
 
     def run(self, session: GameSession) -> PostGameResult:
-        reports = [
-            self.modules.run(
-                "report", ReportRequest(kind=ReportKind.REPORT, session=session, speaker=name, champion=champion)
-            )
-            for name, champion in _targets(session, lambda inc: inc.decision.report)
-        ]
-        complaints = [
-            self.modules.run(
-                "report",
-                ReportRequest(
-                    kind=ReportKind.COMPLAINT,
-                    session=session,
-                    speaker=name,
-                    champion=champion,
-                    complainant=settings.my_name,
-                    output_dir=settings.complaint_output_dir,
-                ),
-            )
-            for name, champion in _targets(session, lambda inc: inc.decision.complaint_candidate)
-        ]
-        return PostGameResult(session_id=session.id, reports=reports, complaints=complaints)
+        members = self.judge(session, settings.my_name)
+        reports = [self._draft(ReportKind.REPORT, session, m) for m in members if m.report]
+        complaints = [self._draft(ReportKind.COMPLAINT, session, m) for m in members if m.complaint]
+        return PostGameResult(session_id=session.id, members=members, reports=reports, complaints=complaints)
+
+    def _draft(self, kind: ReportKind, session: GameSession, member: MemberJudgment):
+        """신고 문구 / 고소장 초안. Jev 가 멤버 전체 문장으로 정했으면 그 멤버의 거친 말 기록 전부를 증거로 붙인다."""
+        complaint = kind == ReportKind.COMPLAINT
+        return self.modules.run(
+            "report",
+            ReportRequest(
+                kind=kind,
+                session=session,
+                speaker=member.speaker,
+                champion=member.champion,
+                complainant=settings.my_name if complaint else None,
+                output_dir=settings.complaint_output_dir if complaint else None,
+                judged=member.source == "jev",
+            ),
+        )
 
 
-def _targets(session: GameSession, flagged) -> list[tuple[str, str | None]]:
-    """정책표가 표시한 기록이 있는 대상 목록 (처음 나온 순서, 중복 없음).
+def _member_judge(session: GameSession, my_name: str) -> list[MemberJudgment]:
+    """기본 판단: analyze 의 멤버별 판단 (Jev, 못 쓰면 실시간 판단 표시)."""
+    from clean_chat.modules.analyze.member_judge import judge_members
 
-    대상은 닉네임 + 챔피언이다. 채팅에는 태그 없는 닉네임만 보여서 닉네임이 같은 다른 사람이 있을 수 있다.
-    """
-    pairs = [(inc.msg.speaker, inc.msg.champion) for inc in session.incidents if flagged(inc) and inc.msg.speaker]
-    return list(dict.fromkeys(pairs))
+    return judge_members(session, my_name)

@@ -1240,3 +1240,51 @@ def test_harsh_tone_fails(text):
 def test_prompt_asks_for_moderate_not_overly_polite_tone():
     assert "지나친 존댓말" in backend._SYSTEM_INSTRUCTION
     assert "공손한" not in backend._SYSTEM_INSTRUCTION
+
+
+# ── L1 순화: Gemini 가 욕설만 빼고 뜻을 살린 문장 (피드백 없음) ─────────────
+def _mild_req(text: str, spans: list[str]) -> RewriteRequest:
+    return RewriteRequest.model_validate(
+        {
+            "message": {"id": "M1", "ts": 0.0, "source": "ocr", "channel": "team", "speaker": "불꽃남자",
+                        "text": text, "text_norm": text, "raw": text},
+            "analysis": {"msg_id": "M1", "level": 1, "harm_types": ["profanity"], "profanity_spans": spans,
+                         "model_version": "test"},
+        }
+    )  # fmt: skip
+
+
+def _api(monkeypatch, answer):
+    sent = []
+    monkeypatch.setattr(backend, "options", lambda: {"LLM_BACKEND": "api", "LLM_API_KEY": "k", "LLM_MODEL": "gemini/x"})
+
+    def fake(prompt, timeout, config, mild=False):
+        sent.append((json.loads(prompt), mild))
+        return answer
+
+    monkeypatch.setattr(backend, "generate", fake)
+    return sent
+
+
+def test_mild_rewrite_uses_gemini_for_whole_sentence(monkeypatch):
+    sent = _api(monkeypatch, "이게 죽었네 ㅈㅅ")
+    out = impl.run(_mild_req("지ㅣㅣ랄 이게 죽었네 ㅈㅅ", ["지ㅣㅣ랄"]))
+    assert (out.rewritten, out.backend) == ("이게 죽었네 ㅈㅅ", "api")
+    assert sent == [({"original": "지ㅣㅣ랄 이게 죽었네 ㅈㅅ", "cleaned": "이게 죽었네 ㅈㅅ"}, True)]
+
+
+def test_mild_rewrite_rejects_profane_output_and_falls_back_to_local(monkeypatch):
+    _api(monkeypatch, "시발 너무 아깝다")
+    out = impl.run(_mild_req("ㅅ1발 너무 아깝다", ["ㅅ1발"]))
+    assert (out.rewritten, out.backend) == ("너무 아깝다", "rule")
+
+
+def test_mild_rewrite_never_shows_unknown_profanity(monkeypatch):
+    """analyze 가 욕설 조각을 못 찾은 L1 은 Gemini 도 실패하면 원문을 내보내지 않는다."""
+    _api(monkeypatch, None)
+    assert impl.run(_mild_req("즼랄 이게 죽었네", [])).rewritten is None
+
+
+@pytest.mark.parametrize("text", ["ㅈ1111랄 렉", "ㅅiiii발 아깝다", "시iiii발", "지ㅣㅣㅣ랄"])
+def test_stretched_profanity_in_output_is_rejected(text):
+    assert impl._still_abusive(text)

@@ -1,13 +1,15 @@
-"""첫 실행 준비(core/setup.py, ui/setup.py): Gemini API 키 필수 입력과 analyze 모델 내려받기."""
+"""첫 실행 준비(core/setup.py, ui/setup.py): Gemini · TypeSafe Jev API 키 필수 입력과 analyze 모델 내려받기."""
 
 import os
+import tempfile
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from clean_chat.core import setup
-from clean_chat.core.config import USER_ENV_KEYS, current_llm_key, settings
+from clean_chat.core.config import JEV_KEY, USER_ENV_KEYS, current_jev_key, current_llm_key, settings
 
 
 @pytest.fixture
@@ -26,6 +28,8 @@ def test_setup_is_needed_until_key_and_model_are_ready(no_llm_key, monkeypatch):
     monkeypatch.setattr(setup, "missing_models", lambda: missing)
     assert setup.needed() and not setup.models_ready()  # 키도 모델도 없음
     monkeypatch.setenv("GEMINI_API_KEY", "test-key-123456")
+    assert setup.needed()  # Gemini 키만 있음 → Jev 키도 받아야 한다
+    monkeypatch.setenv(JEV_KEY, "ts_test-key-123456")
     assert setup.needed()  # 키만 있음 → 모델을 받아야 한다
     missing.clear()
     assert not setup.needed() and setup.models_ready()
@@ -41,6 +45,7 @@ def test_setup_without_model_packages_only_asks_for_key(no_llm_key, monkeypatch)
     monkeypatch.setattr(setup, "missing_models", lambda: pytest.fail("패키지 없이 모델을 확인함"))
     assert setup.needed()
     monkeypatch.setenv("GEMINI_API_KEY", "test-key-123456")
+    monkeypatch.setenv(JEV_KEY, "ts_test-key-123456")
     assert not setup.needed() and not setup.models_ready()
 
 
@@ -81,15 +86,20 @@ def test_installed_app_removes_old_torch_weights(tmp_path, monkeypatch):
     assert sorted(p.name for p in folder.iterdir()) == sorted(weights.FILES)
 
 
-def _dialog(ops):
+def _dialog(ops, name: str | None = "밤하늘별"):
+    """준비 화면. 소환사명은 임시 설정 파일에 둔다 (실제 PC 의 설정을 건드리지 않게). name=None 이면 이름 없음."""
     pytest.importorskip("PySide6")
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QApplication
 
-    from clean_chat.ui.setup import SetupDialog
+    from clean_chat.ui.setup import NAME_KEY, SetupDialog
 
     qt = QApplication.instance() or QApplication([])
-    return qt, SetupDialog(ops)
+    prefs = QSettings(str(Path(tempfile.mkdtemp()) / "prefs.ini"), QSettings.Format.IniFormat)
+    if name:
+        prefs.setValue(NAME_KEY, name)
+    return qt, SetupDialog(ops, prefs=prefs)
 
 
 def _ops(**changes):
@@ -107,18 +117,59 @@ def _ops(**changes):
 def test_dialog_requires_key_before_start(no_llm_key):
     _qt, dialog = _dialog(_ops())
     assert dialog.model_state == "ready" and not dialog.btn_start.isEnabled()  # 모델이 있어도 키가 없으면 시작 불가
+    dialog.key.setText("test-key-123456")
+    assert not dialog.btn_start.isEnabled()  # Jev 키도 있어야 한다
+    dialog.jev_key.setText("ts_test-key-7890")
     dialog.key.setText("bad key")
     dialog.btn_start.click()
     assert not dialog.result() and dialog.key.property("invalid") is True  # 공백이 든 키는 저장하지 않는다
     dialog.key.setText("test-key-123456")
+    dialog.jev_key.setText("ts_bad key")
+    dialog.btn_start.click()
+    assert not dialog.result() and dialog.jev_key.property("invalid") is True
+    dialog.jev_key.setText("ts_test-key-7890")
     assert dialog.btn_start.isEnabled()
     dialog.btn_start.click()
     assert dialog.result() and current_llm_key(no_llm_key) == "test-key-123456"
-    assert "test-key-123456" in no_llm_key.read_text(encoding="utf-8")
+    assert current_jev_key(no_llm_key) == "ts_test-key-7890"
+    saved = no_llm_key.read_text(encoding="utf-8")
+    assert "test-key-123456" in saved and f"{JEV_KEY}=ts_test-key-7890" in saved
+
+
+def test_dialog_requires_my_name(no_llm_key, monkeypatch):
+    """소환사명이 없으면 시작할 수 없다. Riot ID 의 #태그는 떼고, 기본값 '나' 는 받지 않는다."""
+    from clean_chat.ui.setup import NAME_KEY
+
+    monkeypatch.setattr(settings, "my_name", settings.my_name)  # 테스트가 끝나면 되돌린다
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key-123456")
+    monkeypatch.setenv(JEV_KEY, "ts_test-key-7890")
+    _qt, dialog = _dialog(_ops(), name=None)
+    assert dialog.name.text() == "" and not dialog.btn_start.isEnabled()
+    dialog.name.setText("나")
+    assert not dialog.btn_start.isEnabled() and "쓸 수 없습니다" in dialog.name_status.text()
+    dialog.name.setText(" 밤하늘별#KR1 ")
+    assert dialog.btn_start.isEnabled() and "'밤하늘별'" in dialog.name_status.text()
+    dialog.btn_start.click()
+    assert dialog.result() and dialog.prefs.value(NAME_KEY) == "밤하늘별" and settings.my_name == "밤하늘별"
+
+
+def test_clean_name_drops_riot_tag():
+    from clean_chat.core.config import clean_name, name_ready
+
+    assert clean_name(" 밤하늘별#KR1 ") == "밤하늘별" and clean_name("달빛  고양이") == "달빛 고양이"
+    assert not name_ready("") and not name_ready("나") and name_ready("밤하늘별")
+
+
+def test_dialog_uses_saved_keys(no_llm_key, monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key-123456")
+    monkeypatch.setenv(JEV_KEY, "ts_test-key-7890")
+    _qt, dialog = _dialog(_ops())
+    assert dialog.btn_start.isEnabled() and dialog.jev_key_status.text() == "저장된 키를 사용합니다."
 
 
 def test_dialog_downloads_missing_model_then_allows_start(no_llm_key, monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key-123456")
+    monkeypatch.setenv(JEV_KEY, "ts_test-key-7890")
     missing, calls = ["classifier"], []
 
     def download():
@@ -148,6 +199,7 @@ def test_dialog_downloads_missing_model_then_allows_start(no_llm_key, monkeypatc
 
 def test_dialog_explains_missing_model_packages(no_llm_key, monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key-123456")
+    monkeypatch.setenv(JEV_KEY, "ts_test-key-7890")
     _qt, dialog = _dialog(_ops(runtime_ready=lambda: False))
     assert dialog.model_state == "unavailable" and dialog.btn_start.isEnabled()
     assert "--extra analyze" in dialog.model_status.text()

@@ -10,7 +10,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication, QFileDialog, QPushButton  # noqa: E402
 
 from clean_chat.core.charges import ChargeId  # noqa: E402
-from clean_chat.core.schemas import PostGameResult, ReportDraft  # noqa: E402
+from clean_chat.core.schemas import ChatMessage, MemberJudgment, PostGameResult, ReportDraft  # noqa: E402
 from clean_chat.ui.client import ClientWindow  # noqa: E402
 from helpers import fixture_pairs  # noqa: E402
 
@@ -53,6 +53,49 @@ def test_report_page_lists_users_copies_message_and_links_complaint() -> None:
     assert client.btn_complaint.isVisible()
     client.btn_complaint.click()
     assert client.pages.currentIndex() == 2 and client.editor.draft is items[-1]
+    client.close()
+
+
+def _msg(i: int, speaker: str, text: str) -> ChatMessage:
+    return ChatMessage(
+        id=f"M{i}", ts=1762920000.0 + i, source="ocr", channel="team", speaker=speaker,
+        champion={"불꽃남자": "징크스", "밤하늘별": "가렌"}[speaker], text=text, text_norm=text, raw=text,
+    )  # fmt: skip
+
+
+def test_result_page_shows_every_member_with_full_chat() -> None:
+    """멤버별 판단이 있으면 말한 멤버 전원을 카드로: 고소 → 신고 → 신고 안 함. 전체 채팅에 증거 줄 ▶."""
+    qt = QApplication.instance() or QApplication([])
+    flame = [_msg(1, "불꽃남자", "정글 뭐하냐"), _msg(2, "불꽃남자", "서폿 ㅂㅅ아")]
+    calm = [_msg(3, "밤하늘별", "다들 화이팅")]
+    report = ReportDraft(
+        kind="report",
+        speaker="불꽃남자",
+        champion="징크스",
+        text="신고 문구",
+        incident_ids=["M2"],
+        evidence=(flame[1],),
+    )
+    members = [
+        MemberJudgment(speaker="밤하늘별", champion="가렌", messages=calm, source="jev", reason="Jev: 신고하지 않음"),
+        MemberJudgment(
+            speaker="불꽃남자", champion="징크스", messages=flame, report=True, source="jev", reason="Jev: 신고함"
+        ),
+    ]
+    client = ClientWindow()
+    client.show()
+    client.show_result(PostGameResult(session_id="20251112-130000", members=members, reports=[report]))
+    qt.processEvents()
+    assert client.result_title.text() == "멤버 2명 · 신고 1명 · 고소 후보 0명"
+    cards = client.user_cards
+    assert [b.accessibleName() for b in cards] == ["불꽃남자 (징크스) 신고 대상 선택", "밤하늘별 (가렌) 신고 대상 선택"]
+    log = client.raw_log.text().splitlines()
+    assert len(log) == 2 and log[1].startswith("▶ ") and "서폿 ㅂㅅ아" in log[1] and not log[0].startswith("▶")
+    assert client.verdict.text() == "Jev: 신고함" and client.message.toPlainText() == "신고 문구"
+    assert client.btn_copy.isEnabled() and not client.btn_complaint.isVisible()
+    cards[1].click()
+    assert "다들 화이팅" in client.raw_log.text() and client.message.toPlainText() == "신고할 내용이 없습니다."
+    assert not client.btn_copy.isEnabled()
     client.close()
 
 

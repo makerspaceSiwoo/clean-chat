@@ -81,3 +81,30 @@ def test_settings_page_saves_and_clears_llm_key(tmp_path, monkeypatch):
     assert client.llm_status.text() == "설정 안 됨 · 로컬 규칙만 사용" and "지웠습니다" in client.toast.text()
     client.close()
     app.overlay.close()
+
+
+def test_settings_page_saves_and_clears_jev_key(tmp_path, monkeypatch):
+    from clean_chat.core.config import JEV_KEY, USER_ENV_KEYS, read_user_env, settings
+    from clean_chat.ui.app import App
+
+    for key in USER_ENV_KEYS:
+        monkeypatch.setenv(key, "")
+        monkeypatch.delenv(key)
+    env_file = tmp_path / ".env"
+    monkeypatch.setattr(settings, "llm_env", env_file)
+    detector = FakePhaseDetector(SCENARIO / "phases.jsonl", SCENARIO / "players.jsonl")
+    app = App(Pipelines(fixture_modules()), DemoLineSource(SCENARIO / "lines.jsonl", delay_sec=0), detector)
+    client = app.client
+    assert client.jev_status.text() == "설정 안 됨 · 이 PC의 모델·규칙만 사용" and client.btn_jev_clear.isHidden()
+    client.jev_key.setText("ts_test-key-abcd1234")
+    assert client.jev_key.echoMode() == client.jev_key.EchoMode.Password
+    client.btn_jev_save.click()
+    assert (
+        read_user_env(env_file) == {JEV_KEY: "ts_test-key-abcd1234"} and os.environ[JEV_KEY] == "ts_test-key-abcd1234"
+    )
+    assert client.jev_key.text() == "" and client.jev_status.text() == "사용 중 · 키 ••••1234"
+    assert not client.btn_jev_save.isEnabled() and not client.btn_jev_clear.isHidden()
+    client.btn_jev_clear.click()
+    assert not env_file.exists() and JEV_KEY not in os.environ and "지웠습니다" in client.toast.text()
+    client.close()
+    app.overlay.close()

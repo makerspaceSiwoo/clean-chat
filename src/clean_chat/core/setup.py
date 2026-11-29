@@ -1,8 +1,9 @@
-"""첫 실행 준비: Gemini API 키와 analyze 모델 가중치가 준비됐는지 확인하고, 없는 모델을 받는다.
+"""첫 실행 준비: Gemini · TypeSafe Jev API 키와 analyze 모델 가중치가 준비됐는지 확인하고, 없는 모델을 받는다.
 
-앱은 이 두 가지가 준비된 뒤에 시작한다 (화면은 ui/setup.py).
+앱은 이 세 가지가 준비된 뒤에 시작한다 (화면은 ui/setup.py).
   - Gemini API 키: 순화(rewrite)·고소장 초안(report)에 쓴다. 없으면 순화 결과가 비어 피드백까지 숨겨진다.
-  - analyze 모델: 실시간 필터의 분류 모델. 없으면 규칙만으로 돌아 정확도가 크게 떨어진다.
+  - TypeSafe Jev API 키: analyze 가 채팅의 등급(L0~L3)·유형을 판단하는 데 쓴다.
+  - analyze 모델: Jev 를 못 쓸 때(네트워크 끊김·시간 초과) 대신 판단하는 분류 모델. 없으면 규칙만으로 돈다.
 모델은 ONNX 로 돌린다(onnxruntime · tokenizers, torch 없음). 패키지는 함수 안에서만 import 한다.
 """
 
@@ -13,7 +14,7 @@ import os
 import sys
 from pathlib import Path
 
-from clean_chat.core.config import current_llm_key, settings
+from clean_chat.core.config import current_jev_key, current_llm_key, settings
 
 SKIP_ENV = "CLEAN_CHAT_SKIP_SETUP"  # 값이 있으면 준비 화면을 건너뛴다 (CI 실행 확인, 자동 테스트용)
 APP_MODELS = ("classifier",)  # 앱이 쓰는 모델. 대화 판단(judge) 모델은 시뮬레이터에서만 쓴다.
@@ -24,6 +25,10 @@ INSTALL_HINT = "uv sync --extra ui --extra ocr --extra analyze-app --extra rewri
 
 def key_ready() -> bool:
     return bool(current_llm_key(settings.llm_env))
+
+
+def jev_key_ready() -> bool:
+    return bool(current_jev_key(settings.llm_env))
 
 
 def runtime_ready() -> bool:
@@ -45,7 +50,7 @@ def needed() -> bool:
     """준비 화면을 띄워야 하는가. 패키지가 없어 모델을 못 돌리는 개발 환경에서는 키만 확인한다."""
     if os.environ.get(SKIP_ENV):
         return False
-    return not key_ready() or (runtime_ready() and bool(missing_models()))
+    return not key_ready() or not jev_key_ready() or (runtime_ready() and bool(missing_models()))
 
 
 def _folders() -> list[Path]:
