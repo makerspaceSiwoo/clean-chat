@@ -1,4 +1,4 @@
-"""첫 실행 준비 화면: Gemini API 키 입력(필수) + analyze 모델 내려받기. 둘 다 끝나야 앱을 시작한다.
+"""첫 실행 준비 화면: Gemini · TypeSafe Jev API 키 입력(필수) + analyze 모델 내려받기. 모두 끝나야 앱을 시작한다.
 
 준비 여부 판단과 내려받기는 core/setup.py 가 한다. 이 화면은 입력을 받고 진행 상황만 보여 준다.
 """
@@ -13,10 +13,11 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLineEdit, QProgressBar, QVBoxLayout, QWidget
 
 from clean_chat.core import setup
-from clean_chat.core.config import current_llm_key, save_llm_settings, settings
+from clean_chat.core.config import current_jev_key, current_llm_key, save_jev_key, save_llm_settings, settings
 from clean_chat.ui.client_widgets import STYLE, button, card, label, restyle
 
 KEY_URL = "https://aistudio.google.com/apikey"
+JEV_KEY_URL = "https://console.typesafe.ai/settings/keys"
 MB = 1000 * 1000
 
 
@@ -41,8 +42,9 @@ class SetupDialog(QDialog):
         root.setContentsMargins(24, 22, 24, 20)
         root.setSpacing(14)
         root.addWidget(label("처음 설정", "title"))
-        root.addWidget(label("아래 두 가지가 준비되면 Clean Chat 을 시작합니다. 한 번만 하면 됩니다.", "muted"))
+        root.addWidget(label("아래 세 가지가 준비되면 Clean Chat 을 시작합니다. 한 번만 하면 됩니다.", "muted"))
         self._build_key_card(root)
+        self._build_jev_card(root)
         self._build_model_card(root)
         actions = QHBoxLayout()
         self.btn_quit = button("종료")
@@ -61,43 +63,71 @@ class SetupDialog(QDialog):
         self.timer.timeout.connect(self._show_progress)
         self._start_models()
         self._refresh()
+        # 줄바꿈되는 안내 문장의 높이를 폭에 맞춰 계산해, 처음부터 글과 입력칸이 겹치지 않는 높이로 연다
+        needed = root.totalHeightForWidth(self.minimumWidth())
+        if needed > 0:
+            self.resize(self.minimumWidth(), needed)
 
-    # ── Gemini API 키 ─────────────────────────────────────────
+    # ── API 키 (Gemini · TypeSafe Jev) ────────────────────────
     def _build_key_card(self, root: QVBoxLayout) -> None:
-        box, body = card("1. Gemini API 키 (필수)")
-        body.addWidget(
-            label(
-                "욕설에 섞인 게임 피드백을 공손한 문장으로 바꾸고 고소장 초안을 쓰는 데 씁니다. "
-                "키는 이 PC에만 저장되고, 순화할 채팅 문장은 Google Gemini 로 전송됩니다.",
-                "muted",
-            )
-        )
         self.saved_key = current_llm_key(settings.llm_env)
-        self.key = QLineEdit()
-        self.key.setEchoMode(QLineEdit.Password)
-        self.key.setAccessibleName("Gemini API 키")
-        self.key.setPlaceholderText(
-            "저장된 키가 있습니다 · 바꾸려면 새 키 입력" if self.saved_key else "API 키 붙여넣기"
+        self.key, self.key_status = self._key_input(
+            root,
+            "1. Gemini API 키 (필수)",
+            "욕설에 섞인 게임 피드백을 공손한 문장으로 바꾸고 고소장 초안을 쓰는 데 씁니다. "
+            "키는 이 PC에만 저장되고, 순화할 채팅 문장은 Google Gemini 로 전송됩니다.",
+            "Gemini API 키",
+            self.saved_key,
+            ("Google AI Studio 에서 키 발급", KEY_URL),
         )
-        self.key.textChanged.connect(self._key_changed)
-        body.addWidget(self.key)
+
+    def _build_jev_card(self, root: QVBoxLayout) -> None:
+        self.saved_jev_key = current_jev_key(settings.llm_env)
+        self.jev_key, self.jev_key_status = self._key_input(
+            root,
+            "2. TypeSafe Jev API 키 (필수)",
+            "채팅이 누구를 향해 얼마나 나쁜 말인지(등급 L0~L3) 판단하는 데 씁니다. "
+            "키는 이 PC에만 저장되고, 판단할 채팅 문장과 앞 대화는 TypeSafe 로 전송됩니다.",
+            "TypeSafe Jev API 키",
+            self.saved_jev_key,
+            ("TypeSafe 콘솔에서 키 발급", JEV_KEY_URL),
+        )
+
+    def _key_input(
+        self, root: QVBoxLayout, title: str, about: str, name: str, saved: str, link: tuple[str, str]
+    ) -> tuple[QLineEdit, QWidget]:
+        box, body = card(title)
+        body.addWidget(label(about, "muted"))
+        edit = QLineEdit()
+        edit.setEchoMode(QLineEdit.Password)
+        edit.setAccessibleName(name)
+        edit.setPlaceholderText("저장된 키가 있습니다 · 바꾸려면 새 키 입력" if saved else "API 키 붙여넣기")
+        edit.textChanged.connect(lambda: self._key_changed(edit))
+        body.addWidget(edit)
         row = QHBoxLayout()
-        self.key_status = label("", "caption")
-        link = button("Google AI Studio 에서 키 발급", "link")
-        link.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(KEY_URL)))
-        row.addWidget(self.key_status, 1)
-        row.addWidget(link)
+        status = label("", "caption")
+        text, url = link
+        open_link = button(text, "link")
+        open_link.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(url)))
+        row.addWidget(status, 1)
+        row.addWidget(open_link)
         body.addLayout(row)
         root.addWidget(box)
+        return edit, status
 
-    def _key_changed(self) -> None:
-        restyle(self.key, invalid=False)
+    def _key_changed(self, edit: QLineEdit) -> None:
+        restyle(edit, invalid=False)
         self._refresh()
 
     # ── analyze 모델 ──────────────────────────────────────────
     def _build_model_card(self, root: QVBoxLayout) -> None:
-        box, body = card("2. 채팅 분석 모델")
-        body.addWidget(label("악성 채팅을 판단하는 모델입니다. 처음 한 번만 내려받습니다 (약 440MB).", "muted"))
+        box, body = card("3. 채팅 분석 모델")
+        body.addWidget(
+            label(
+                "인터넷이 끊기거나 Jev 응답이 늦을 때 대신 판단하는 모델입니다. 처음 한 번만 내려받습니다 (약 440MB).",
+                "muted",
+            )
+        )
         self.progress = QProgressBar()
         self.progress.setTextVisible(False)
         self.progress.setFixedHeight(8)
@@ -153,12 +183,15 @@ class SetupDialog(QDialog):
     # ── 상태 표시 · 완료 ──────────────────────────────────────
     def _refresh(self) -> None:
         typed = self.key.text().strip()
-        if typed:
-            self.key_status.setText("시작하기를 누르면 저장합니다.")
-        else:
-            self.key_status.setText(
-                "저장된 키를 사용합니다." if self.saved_key else "키를 입력해야 시작할 수 있습니다."
-            )
+        typed_jev = self.jev_key.text().strip()
+        for edit, status, saved in (
+            (self.key, self.key_status, self.saved_key),
+            (self.jev_key, self.jev_key_status, self.saved_jev_key),
+        ):
+            if edit.text().strip():
+                status.setText("시작하기를 누르면 저장합니다.")
+            else:
+                status.setText("저장된 키를 사용합니다." if saved else "키를 입력해야 시작할 수 있습니다.")
         self.btn_retry.setVisible(self.model_state == "failed")
         if self.model_state == "ready":
             self.progress.setRange(0, 1000)
@@ -175,15 +208,21 @@ class SetupDialog(QDialog):
             )
         else:
             self._show_progress()
-        self.btn_start.setEnabled(bool(typed or self.saved_key) and self.model_state in ("ready", "unavailable"))
+        keys = bool(typed or self.saved_key) and bool(typed_jev or self.saved_jev_key)
+        self.btn_start.setEnabled(keys and self.model_state in ("ready", "unavailable"))
 
     def _finish(self) -> None:
-        typed = self.key.text().strip()
-        if typed:
+        for edit, status, save in (
+            (self.key, self.key_status, save_llm_settings),
+            (self.jev_key, self.jev_key_status, save_jev_key),
+        ):
+            typed = edit.text().strip()
+            if not typed:
+                continue
             try:
-                save_llm_settings(typed, settings.llm_env)
+                save(typed, settings.llm_env)
             except (OSError, ValueError) as exc:
-                restyle(self.key, invalid=True)
-                self.key_status.setText(f"저장하지 못했습니다 · {exc}")
+                restyle(edit, invalid=True)
+                status.setText(f"저장하지 못했습니다 · {exc}")
                 return
         self.accept()

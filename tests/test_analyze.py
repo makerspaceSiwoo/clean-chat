@@ -7,15 +7,34 @@ import pytest
 from clean_chat.core.config import FIXTURES
 from clean_chat.core.jsonl import read_jsonl
 from clean_chat.core.schemas import Analysis, AnalyzeRequest, ChatMessage, Level, Player, ReportRequest
-from clean_chat.modules.analyze import evaluate, impl, judge, judge_evaluate, judge_model, model, precedents, train
+from clean_chat.modules.analyze import (
+    evaluate,
+    impl,
+    jev,
+    jev_examples,
+    jev_prompt,
+    judge,
+    judge_evaluate,
+    judge_model,
+    model,
+    precedents,
+    train,
+)
 from helpers import check_module, fixture_pairs
 
 
 @pytest.fixture(autouse=True)
 def _rules_only(monkeypatch, tmp_path):
-    """테스트는 규칙만으로 돈다. 개발 PC 의 `models/analyze-classifier/` 에 모델이 있어도 결과가 달라지지 않게 한다."""
+    """테스트는 규칙만으로 돈다. 개발 PC 의 `models/analyze-classifier/` 에 모델이 있어도 결과가 달라지지 않게 한다.
+
+    Jev 도 끈다: 개발 PC 의 환경 변수·`.env` 에 TYPESAFE_API_KEY 가 있어도 네트워크로 나가지 않는다.
+    Jev 를 시험하는 테스트는 `_jev_on` 으로 켜고 HTTP 대신 가짜 응답을 쓴다.
+    """
     monkeypatch.setenv(model.ENV_VAR, str(tmp_path / "no-model"))
     monkeypatch.setenv(judge_model.ENV_VAR, str(tmp_path / "no-judge-model"))
+    monkeypatch.delenv(jev.KEY_VAR, raising=False)
+    monkeypatch.setenv(jev.BACKEND_VAR, "local")
+    monkeypatch.setattr(jev, "USER_ENV", tmp_path / "no.env")
 
 
 def _req(text: str, text_norm: str | None = None, hints: tuple[str, ...] = (), **kwargs) -> AnalyzeRequest:
@@ -520,7 +539,7 @@ def test_judge_merges_model_scores(monkeypatch):
     monkeypatch.setattr(judge_model, "predict", lambda *_a: fake)
     monkeypatch.setattr(judge_model, "version", lambda: "fake-judge-0.1")
     req = judge.JudgeRequest(messages=messages, players=ROSTER, my_name="나")
-    hybrid = judge.judge(req)  # 기본 = hybrid
+    hybrid = judge.judge(req)  # 기본 = auto → Jev 키가 없으므로 hybrid
     assert [(s.speaker, s.report, s.complaint_candidate) for s in hybrid.speakers] == [("불꽃남자", True, False)]
     assert hybrid.speakers[0].model_scores["report"] == 0.91 and hybrid.version.endswith("+fake-judge-0.1")
     assert judge.judge(req, mode="rules").speakers == []
@@ -878,3 +897,170 @@ def test_judge_kill_word_needs_earlier_attack(monkeypatch):
     after = [_chat(0, 0, "불꽃남자", "서폿 병신아 뭐하냐"), _chat(1, 30, "불꽃남자", "너 진짜 죽인다")]
     who = judge.judge(judge.JudgeRequest(messages=after, players=ROSTER, my_name="나")).speakers[0]
     assert who.complaint_candidate and "threat" in [t.value for t in who.harm_types]
+
+
+# ── Jev (TypeSafe) ───────────────────────────────────────────
+def _jev_on(monkeypatch) -> None:
+    monkeypatch.setenv(jev.BACKEND_VAR, "")
+    monkeypatch.setenv(jev.KEY_VAR, "ts_test_key")
+
+
+def _score(probs: list[float]) -> dict:
+    return {
+        "type": "score",
+        "score": sum(i * p for i, p in enumerate(probs)),
+        "confidence": max(probs),
+        "legend": {str(i): "" for i in range(len(probs))},
+        "probabilities": {str(i): p for i, p in enumerate(probs)},
+    }
+
+
+def _impl_answers(level: int, **harm: float) -> dict:
+    probs = [0.9 if i == level else 0.1 / 3 for i in range(4)]
+    return {"level": _score(probs)} | {
+        t: {"type": "noul", "noul": harm.get(t, 0.02)} for t in jev_prompt.HARM_QUESTIONS
+    }
+
+
+def test_jev_needs_key_and_can_be_turned_off(monkeypatch, tmp_path):
+    assert not jev.enabled()  # 키 없음 (autouse)
+    _jev_on(monkeypatch)
+    assert jev.enabled() and jev.api_key() == "ts_test_key"
+    monkeypatch.setenv(jev.BACKEND_VAR, "local")
+    assert not jev.enabled()
+    monkeypatch.setenv(jev.BACKEND_VAR, "")
+    monkeypatch.delenv(jev.KEY_VAR)
+    env = tmp_path / ".env"
+    env.write_text("GEMINI_API_KEY=other\nTYPESAFE_API_KEY='ts_from_file'  # 메모\n", encoding="utf-8")
+    monkeypatch.setattr(jev, "USER_ENV", env)
+    assert jev.api_key() == "ts_from_file"
+
+
+def test_jev_request_matches_official_api(monkeypatch):
+    """공식 API: POST /v1/systemone, Bearer 키, {model, state, questions}. 긴 요청에는 긴 문맥 헤더."""
+    _jev_on(monkeypatch)
+    sent = {}
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def read(self, _n):
+            return json.dumps({"model": "jev-1.14.0", "answers": _impl_answers(2, blame=0.9), "usage": {}}).encode()
+
+    def fake_urlopen(request, timeout, context):
+        sent.update(url=request.full_url, headers=dict(request.header_items()), body=json.loads(request.data))
+        sent["timeout"] = timeout
+        return Response()
+
+    monkeypatch.setattr(jev.urllib.request, "urlopen", fake_urlopen)
+    req = _req("원딜 개못하네 트롤이냐")
+    answers = jev.decide(jev_prompt.impl_state(req), jev_prompt.impl_questions(), timeout=2.5)
+    assert sent["url"] == "https://api.typesafe.ai/v1/systemone" and sent["timeout"] == 2.5
+    assert sent["headers"]["Authorization"] == "Bearer ts_test_key"
+    assert sent["headers"][jev.LONG_CONTEXT_HEADER.capitalize()] == "true"  # 규칙·예시 전부 → 32k 를 넘는다
+    body = sent["body"]
+    assert body["model"] == jev.DEFAULT_MODEL and set(body) == {"model", "state", "questions"}
+    assert body["questions"]["level"]["type"] == "score" and len(body["questions"]["level"]["criteria"]) == 4
+    assert {q["type"] for n, q in body["questions"].items() if n != "level"} == {"noul"}
+    assert body["state"]["판단할 채팅"].endswith("원딜 개못하네 트롤이냐")
+    assert answers["blame"]["noul"] == 0.9
+
+
+def test_jev_rejects_missing_answers():
+    questions = jev_prompt.impl_questions()
+    with pytest.raises(jev.JevError):
+        jev.parse_answers({"answers": {"level": _score([1, 0, 0, 0])}}, questions)
+
+
+def test_impl_uses_jev_level_and_rule_spans(monkeypatch):
+    """등급·유형은 Jev, 대상·가릴 조각·피드백 조각은 규칙."""
+    _jev_on(monkeypatch)
+    monkeypatch.setattr(jev, "decide", lambda *_a, **_k: _impl_answers(2, profanity=0.95, blame=0.88))
+    out = impl.run(_req("야 정글 ㅂㅅ아 용 먼저 치라고", "야 정글 병신아 용 먼저 치라고", ("lexicon:ㅂㅅ",)))
+    assert (int(out.level), [t.value for t in out.harm_types]) == (2, ["profanity", "blame"])
+    assert (out.target, out.profanity_spans, out.feedback_spans) == ("정글", ["ㅂㅅ"], ["용 먼저 치라고"])
+    assert out.model_version.startswith(jev.DEFAULT_MODEL) and out.scores["blame"] == 0.88
+
+
+def test_impl_jev_l0_and_l1(monkeypatch):
+    _jev_on(monkeypatch)
+    monkeypatch.setattr(jev, "decide", lambda *_a, **_k: _impl_answers(0, blame=0.7))
+    clean = impl.run(_req("와 원딜 ㅁㅊ 개잘함", "와 원딜 미친 개잘함"))
+    assert (clean.level, clean.harm_types, clean.target) == (0, [], None)
+    monkeypatch.setattr(jev, "decide", lambda *_a, **_k: _impl_answers(1, profanity=0.9))
+    mild = impl.run(_req("아 ㅅㅂ 내가 실수함", "아 시발 내가 실수함"))
+    assert (int(mild.level), mild.harm_types, mild.target, mild.profanity_spans) == (1, ["profanity"], None, ["ㅅㅂ"])
+
+
+def test_impl_falls_back_to_local_when_jev_fails(monkeypatch):
+    _jev_on(monkeypatch)
+
+    def down(*_a, **_k):
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr(jev, "decide", down)
+    out = impl.run(_req("원딜 개못하네 트롤이냐"))
+    assert (int(out.level), out.model_version) == (2, impl.MODEL_VERSION)  # 규칙만 (모델 없음)
+
+
+def test_jev_examples_hold_all_labeled_data():
+    """예시 파일이 fixtures 와 같아야 한다. 라벨 파일을 고쳤으면 `jev_prompt build` 로 다시 만든다."""
+    sentences, games = jev_prompt.build_examples()
+    assert list(jev_examples.SENTENCES) == sentences and list(jev_examples.GAMES) == games
+    assert {s[0] for s in sentences} >= {"train_indep.csv", "train_aug.csv", "dev_eval.csv", "blind_eval.csv"}
+    assert {g[0] for g in games} == {"judge_games.jsonl", "judge_blind_games.jsonl"} and len(games) == 306
+
+
+def test_exclude_sources_removes_examples_for_fair_evaluation():
+    blind = next(x for s, _, _, x in jev_examples.SENTENCES if s == "blind_eval.csv")
+    try:
+        assert blind in jev_prompt.impl_state(_req("ㅎㅇ"))["예시 문장 (등급 [유형] 문장)"]
+        jev_prompt.exclude_sources({"blind_eval.csv", "judge_blind_games.jsonl"})
+        assert blind not in jev_prompt.impl_state(_req("ㅎㅇ"))["예시 문장 (등급 [유형] 문장)"]
+        games = jev_prompt.judge_state([], [], "나")["예시 게임 (대화 → 정답)"]
+        assert len(games) == sum(g[0] == "judge_games.jsonl" for g in jev_examples.GAMES)
+    finally:
+        jev_prompt.exclude_sources(set())
+
+
+def test_judge_uses_jev_levels(monkeypatch):
+    """Jev 유저 등급: 2 이상 = 신고 권고, 3 = 고소 후보. 근거는 규칙으로 모은다."""
+    _jev_on(monkeypatch)
+    messages = [
+        _chat(0, 0, "불꽃남자", "탑 0/6/0 ㅋㅋ"),
+        _chat(1, 30, "밤하늘별", "다들 화이팅"),
+        _chat(2, 60, "초코우유", "서폿 개새끼"),
+    ]
+    calls = []
+
+    def fake(state, questions, timeout):
+        calls.append((state, questions))
+        whose = {q["instructions"].split("'")[3].split("(")[0]: n for n, q in questions.items()}
+        level = {"불꽃남자": [0.05, 0.05, 0.8, 0.1], "밤하늘별": [0.97, 0.01, 0.01, 0.01], "초코우유": [0, 0, 0.2, 0.8]}
+        return {whose[user]: _score(probs) for user, probs in level.items()}
+
+    monkeypatch.setattr(jev, "decide", fake)
+    result = judge.judge(judge.JudgeRequest(messages=messages, players=ROSTER, my_name="나"))
+    got = {s.speaker: (s.report, s.complaint_candidate) for s in result.speakers}
+    assert got == {"불꽃남자": (True, False), "초코우유": (True, True)}
+    assert len(calls) == 1 and "초코우유" in calls[0][0]["이번 판"] and jev.DEFAULT_MODEL in result.version
+    assert any("Jev 유저 등급" in r for r in result.speakers[0].reasons)
+
+
+def test_judge_retries_smaller_then_falls_back(monkeypatch):
+    _jev_on(monkeypatch)
+    sizes = []
+
+    def too_long(state, questions, timeout):
+        sizes.append(len(state["예시 게임 (대화 → 정답)"]))
+        raise jev.JevError(422, "too long")
+
+    monkeypatch.setattr(jev, "decide", too_long)
+    req = judge.JudgeRequest(messages=[_chat(0, 0, "불꽃남자", "서폿 개새끼")], players=ROSTER, my_name="나")
+    result = judge.judge(req)
+    assert len(sizes) == 2 and sizes[1] < sizes[0]  # 예시 게임을 줄여 한 번 더
+    assert result.version == judge.VERSION and result.speakers[0].report  # 그래도 안 되면 규칙

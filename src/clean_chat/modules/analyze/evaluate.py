@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from clean_chat.core.schemas import Analysis, AnalyzeRequest, ChatMessage, HarmType
+from clean_chat.modules.analyze import jev, jev_prompt
 from clean_chat.modules.analyze.impl import run
 
 Row = dict[str, str]
@@ -183,6 +184,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", type=Path, help="결과를 JSON 으로 저장할 경로")
     args = ap.parse_args(argv)
     normalize = parse_normalizer() if args.with_parse else None
+    # Jev 를 쓸 때: 평가하는 파일의 문장을 예시에서 뺀다 (정답을 보고 맞히지 않게). 다른 파일에 같은 문장이 있어도 뺀다
+    jev_prompt.exclude_sources({args.csv.name})
+    print(
+        f"판단: {'Jev ' + jev.model_name() + f' (예시에서 {args.csv.name} 제외)' if jev.enabled() else '로컬 (규칙 + 모델)'}"
+    )
     run(to_request({"text": "준비"}, -1))  # 첫 실행의 로딩 시간을 속도 측정에서 뺀다
     result = evaluate(load_rows(args.csv, args.split), normalize=normalize)
     print(format_report(result))

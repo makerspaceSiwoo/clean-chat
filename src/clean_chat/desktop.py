@@ -74,6 +74,7 @@ def check() -> int:
             failed.append(name)
             lines.append(f"FAIL {name}: {type(exc).__name__}: {exc}")
     lines.append(f"Gemini API 키: {'있음' if setup.key_ready() else '없음 (첫 실행 준비 화면에서 입력)'}")
+    lines.append(f"TypeSafe Jev API 키: {'있음' if setup.jev_key_ready() else '없음 (첫 실행 준비 화면에서 입력)'}")
     if sys.platform == "darwin" and "PySide6" not in failed:
         from clean_chat.ui.window_bounds import capture_allowed
 

@@ -4,8 +4,12 @@
 모든 채팅에 실행되므로 빠른 소형 모델(KcBERT/KcELECTRA 계열) 또는 사전 규칙을 쓴다(ADR-0005).
 모델 로딩처럼 무거운 준비는 functools.cache 로 한 번만, 무거운 import(torch 등)는 함수 안에서 한다.
 
-규칙(사전: lexicon.py)에 파인튜닝 모델 점수(model.py, 없으면 규칙만)를 더한다. 모델은 `_predict_harm` 에서만 쓰고 —
-대상·등급·조각은 모델과 상관없이 아래 규칙이 정한다.
+등급·유형은 TypeSafe Jev(jev.py, 키 `TYPESAFE_API_KEY`)가 정한다. 규칙·라벨 데이터 전부를 상태로 넣고(jev_prompt.py)
+L0~L3 를 score 질문으로, 유해 유형 6개를 noul 질문으로 묻는다. Jev 는 확률만 돌려주므로 대상·가릴 조각·피드백 조각은
+아래 규칙이 정한다. 키가 없거나 Jev 가 실패·시간 초과하면 `run_local`(규칙 + 파인튜닝 모델)로 판단한다.
+
+`run_local`: 규칙(사전: lexicon.py)에 파인튜닝 모델 점수(model.py, 없으면 규칙만)를 더한다. 모델은 `_predict_harm` 에서만
+쓰고 — 대상·등급·조각은 모델과 상관없이 아래 규칙이 정한다.
 """
 
 from __future__ import annotations
@@ -15,7 +19,7 @@ import re
 from itertools import permutations
 
 from clean_chat.core.schemas import Analysis, AnalyzeRequest, ChatMessage, HarmType, Level, Player
-from clean_chat.modules.analyze import lexicon, model
+from clean_chat.modules.analyze import jev, jev_prompt, lexicon, model
 from clean_chat.modules.analyze.champions import AMBIGUOUS, CHAMPION_ROLES, canonical, names_of, roles_of
 
 logger = logging.getLogger(__name__)
@@ -48,6 +52,49 @@ def run(req: AnalyzeRequest) -> Analysis:
           profanity_spans·feedback_spans 는 message.text(원문)에 있는 그대로의 조각이어야 한다.
     관련: SPEC 4장, ADR-0005, docs/LABELING_GUIDE.md
     """
+    if jev.enabled():
+        try:
+            return _run_jev(req)
+        except Exception as error:  # 네트워크·시간 초과·응답 형식 오류 → 로컬 판단 (원문은 로그에 남기지 않는다)
+            logger.warning("Jev 실패 (msg_id=%s, %s: %s) → 로컬 규칙·모델", req.message.id, type(error).__name__, error)
+    return run_local(req)
+
+
+def _run_jev(req: AnalyzeRequest) -> Analysis:
+    """Jev 가 등급(L0~L3)·유형을 정하고, 대상·가릴 조각·피드백 조각은 규칙이 찾는다."""
+    msg = req.message
+    questions = jev_prompt.impl_questions()
+    answers = jev.decide(jev_prompt.impl_state(req), questions, timeout=jev_prompt.impl_timeout())
+    level_answer = answers["level"]
+    probs = jev.level_probabilities(level_answer, len(Level))
+    level = Level(max(range(len(probs)), key=probs.__getitem__))
+    version = f"{jev.model_name()}+{jev_prompt.VERSION}+{MODEL_VERSION}"
+    level_score = {"level": round(float(level_answer.get("score", int(level))), 4)}
+    if level == Level.L0_CLEAN:
+        return Analysis(msg_id=msg.id, level=level, scores=level_score, model_version=version)
+    harm = {t: float(answers[t.value]["noul"]) for t in HarmType}
+    target: str | None = None
+    if level == Level.L1_MILD:  # L1 = 대상 없는 비속어 (SPEC 4-2)
+        types = [HarmType.PROFANITY]
+    else:
+        types = [t for t in HarmType if harm[t] >= THRESHOLD] or [max(HarmType, key=harm.__getitem__)]
+        target = _guess_target(msg, req.history, req.players)
+        if target is None and (implied := _implied_target(msg, req.players)) is not None:
+            target = implied[0]
+    return Analysis(
+        msg_id=msg.id,
+        target=target,
+        level=level,
+        harm_types=types,
+        profanity_spans=_find_profanity(msg),
+        feedback_spans=_extract_feedback(msg, level),
+        scores={t.value: round(harm[t], 4) for t in types} | level_score,
+        model_version=version,
+    )
+
+
+def run_local(req: AnalyzeRequest) -> Analysis:
+    """Jev 없이 규칙 + 파인튜닝 모델로 판단한다 (키가 없거나 Jev 가 실패했을 때, judge 가 근거를 모을 때)."""
     msg = req.message
     try:
         scores = _predict_harm(msg.text_norm)

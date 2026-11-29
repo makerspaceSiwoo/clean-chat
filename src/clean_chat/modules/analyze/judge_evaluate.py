@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from clean_chat.core.schemas import ChatMessage, Player
+from clean_chat.modules.analyze import jev, jev_prompt
 from clean_chat.modules.analyze.judge import JudgeRequest, Judgment, judge
 
 Game = dict[str, Any]
@@ -157,9 +158,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--split", help="split 이 이 값인 게임만 (예: test)")
     ap.add_argument("--out", type=Path, help="결과를 JSON 으로 저장할 경로")
     ap.add_argument(
-        "--mode", choices=["hybrid", "rules", "model"], default="hybrid", help="규칙 + 모델 / 규칙만 / 모델만"
+        "--mode",
+        choices=["auto", "jev", "hybrid", "rules", "model"],
+        default="auto",
+        help="auto: 키가 있으면 Jev, 없으면 hybrid / Jev / 규칙 + 자체 모델 / 규칙만 / 자체 모델만",
     )
     args = ap.parse_args(argv)
+    # Jev 를 쓸 때: 평가하는 파일의 게임을 예시에서 뺀다 (정답을 보고 맞히지 않게)
+    jev_prompt.exclude_sources({args.jsonl.name})
+    if args.mode in ("auto", "jev"):
+        print(
+            f"판단: {'Jev ' + jev.model_name() + f' (예시에서 {args.jsonl.name} 제외)' if jev.enabled() else 'hybrid (Jev 키 없음)'}"
+        )
     games = load_games(args.jsonl, args.split)
     if games:
         judge(to_request(games[0]), mode=args.mode)  # 첫 실행의 모델 로딩 시간을 속도 측정에서 뺀다

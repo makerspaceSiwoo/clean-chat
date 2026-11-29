@@ -88,6 +88,8 @@ class ClientWindow(QMainWindow):
     strength_changed = Signal(str)  # 필터 강도 값: low · normal · high
     llm_save_requested = Signal(str)  # Gemini API 키 (모델은 rewrite·report가 정한다)
     llm_clear_requested = Signal()
+    jev_save_requested = Signal(str)  # TypeSafe Jev API 키 (analyze 등급 판단)
+    jev_clear_requested = Signal()
 
     def __init__(self, history_path: Path | None = None) -> None:
         super().__init__()
@@ -567,7 +569,68 @@ class ClientWindow(QMainWindow):
             )
         )
 
+        self._build_jev_card(preferences)
         self._build_llm_card(preferences)
+
+    def _build_jev_card(self, preferences: QVBoxLayout) -> None:
+        jev_card, body = card("채팅 판단 (TypeSafe Jev)")
+        preferences.addWidget(jev_card)
+        body.addWidget(label("TypeSafe Jev API 키", "caption"))
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.jev_key = QLineEdit()
+        self.jev_key.setEchoMode(QLineEdit.Password)
+        self.jev_key.setAccessibleName("TypeSafe Jev API 키")
+        self.btn_jev_show = button("보기")
+        self.btn_jev_show.setCheckable(True)
+        self.btn_jev_show.toggled.connect(self._toggle_jev_key)
+        row.addWidget(self.jev_key, 1)
+        row.addWidget(self.btn_jev_show)
+        body.addLayout(row)
+        self._fix_width(self.btn_jev_show, ("숨기기", "보기"))
+        actions = QHBoxLayout()
+        actions.setSpacing(12)
+        self.btn_jev_save = button("저장", "primary")
+        self.btn_jev_clear = button("지우기", "link")
+        self.jev_status = label("", "muted")
+        actions.addWidget(self.btn_jev_save)
+        actions.addWidget(self.btn_jev_clear)
+        actions.addWidget(self.jev_status, 1)
+        body.addLayout(actions)
+        body.addWidget(
+            label(
+                "채팅의 등급(L0~L3)을 판단합니다. 판단할 채팅 문장과 앞 대화가 TypeSafe 로 전송됩니다. "
+                "비워 두거나 응답이 늦으면 이 PC의 분석 모델과 규칙으로 판단합니다.",
+                "muted",
+            )
+        )
+        self.jev_key.textChanged.connect(self._jev_inputs_changed)
+        self.btn_jev_save.clicked.connect(self._request_jev_save)
+        self.btn_jev_clear.clicked.connect(self.jev_clear_requested.emit)
+        self.set_jev_state("")
+
+    def set_jev_state(self, api_key: str) -> None:
+        """저장된 Jev 키를 보여 준다. 키는 입력칸에 다시 채우지 않고 끝 4자리만 표시한다."""
+        self._jev_saved = api_key
+        self.jev_key.clear()
+        self.btn_jev_show.setChecked(False)
+        masked = mask_key(api_key)
+        self.jev_key.setPlaceholderText(f"저장됨 {masked} · 바꾸려면 새 키 입력" if api_key else "API 키 붙여넣기")
+        self.jev_status.setText(f"사용 중 · 키 {masked}" if api_key else "설정 안 됨 · 이 PC의 모델·규칙만 사용")
+        self.btn_jev_clear.setVisible(bool(api_key))
+        self._jev_inputs_changed()
+
+    def _jev_inputs_changed(self) -> None:
+        api_key = self.jev_key.text().strip()
+        self.btn_jev_save.setEnabled(bool(api_key) and api_key != self._jev_saved)
+
+    def _request_jev_save(self) -> None:
+        if self.btn_jev_save.isEnabled():
+            self.jev_save_requested.emit(self.jev_key.text().strip())
+
+    def _toggle_jev_key(self, shown: bool) -> None:
+        self.jev_key.setEchoMode(QLineEdit.Normal if shown else QLineEdit.Password)
+        self.btn_jev_show.setText("숨기기" if shown else "보기")
 
     def _build_llm_card(self, preferences: QVBoxLayout) -> None:
         ai_card, ai = card("AI 순화·고소장 초안 (선택)")
