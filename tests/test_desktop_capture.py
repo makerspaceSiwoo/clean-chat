@@ -80,15 +80,16 @@ def test_capture_buffer_bounded_order_cleanup_and_stop():
     src.stop()
 
 
-def test_live_ocr_and_rewrite_do_not_block_capture_or_next_call(monkeypatch):
+@pytest.mark.parametrize("api_available", [True, False])
+def test_live_ocr_and_rewrite_do_not_block_capture_or_next_call(monkeypatch, api_available):
     src = ScreenGrabber()
     roster_calls = []
 
     def external_roster():
         roster_calls.append(True)
-        return [Player(name="불꽃남자#KR1", champion="징크스")]
+        return [Player(name="불꽃남자#KR1", champion="징크스")] if api_available else []
 
-    monkeypatch.setattr(src, "players", external_roster, raising=False)
+    monkeypatch.setattr("clean_chat.core.engine.live_players", external_roster)
     roi = Region(x=0, y=0, w=400, h=150)
     entered, release_ocr = threading.Event(), threading.Event()
     rewriting, release_rewrite = threading.Event(), threading.Event()
@@ -129,8 +130,16 @@ def test_live_ocr_and_rewrite_do_not_block_capture_or_next_call(monkeypatch):
         while len(rows) < 3 and time.monotonic() < until:
             time.sleep(0.01)
         assert [n for n, _ in rows] == [2, 3, 1]
-        assert rows[-1][1].startswith("불꽃남자: ")
-        assert roster_calls == []
+        assert rows[-1][1].startswith("[팀] 불꽃남자: ")
+        incident = next(i for i in engine.machine.session.incidents if i.msg.id == "L3")
+        assert incident.msg.speaker == ("불꽃남자#KR1" if api_available else "불꽃남자")
+        from clean_chat.core.schemas import ReportRequest
+        from clean_chat.modules.report.impl import run as report
+
+        draft = report(ReportRequest(kind="report", session=engine.machine.session, speaker=incident.msg.speaker))
+        assert draft.text.splitlines()[0] == f"신고 대상: {incident.msg.speaker}"
+        assert "L3" in draft.incident_ids
+        assert roster_calls == [True]
     finally:
         release_ocr.set()
         release_rewrite.set()

@@ -14,7 +14,7 @@ def _engine(detector) -> Engine:
     return Engine(Pipelines(fixture_modules()), DemoLineSource(SCENARIO / "lines.jsonl", delay_sec=0), detector)
 
 
-def test_engine_uses_only_chat_speakers_even_when_detector_has_player_names(monkeypatch):
+def test_offline_replay_uses_chat_speakers_even_when_detector_has_player_names(monkeypatch):
     detector = FakePhaseDetector(SCENARIO / "phases.jsonl")
     calls = []
     monkeypatch.setattr(

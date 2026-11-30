@@ -99,7 +99,7 @@ class ReportKind(StrEnum):
 
 # ── 게임 정보 ──────────────────────────────────────────────
 class Player(BaseModel):
-    """게임 참가자. 실시간 앱은 OCR로 읽은 채팅 화자를 기록한다."""
+    """게임 참가자. 실시간 앱은 로컬 게임 API 명단 또는 OCR로 관찰한 화자를 사용한다."""
 
     name: str
     champion: str | None = None

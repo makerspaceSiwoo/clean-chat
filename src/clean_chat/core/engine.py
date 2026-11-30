@@ -19,7 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 from clean_chat.core.game import GameStateMachine, MemorySessionRepository, PostGameBatch, SessionRepository
 from clean_chat.core.grabber import ScreenGrabber
 from clean_chat.core.modules import ModuleNotImplemented
-from clean_chat.core.pipeline import Pipelines
+from clean_chat.core.pipeline import Pipelines, overlay_chat_text
 from clean_chat.core.policy import decide_incoming
 from clean_chat.core.schemas import (
     Analysis,
@@ -34,6 +34,7 @@ from clean_chat.core.schemas import (
 )
 from clean_chat.core.sources import FrameSource, LineSource, PhaseDetector
 from clean_chat.modules.parse.notices import system_notice
+from clean_chat.session.roster import live_players
 
 IncidentListener = Callable[[Incident], None]
 PhaseListener = Callable[[GamePhase, GameSession | None], None]
@@ -172,7 +173,7 @@ class Engine:
             self._emit_phase(phase, self.machine.session)
             self._start_capture()
         elif phase == GamePhase.POST_GAME:
-            self.machine.set_players(self.pipelines.incoming.speakers.players)
+            self.machine.set_players(self.pipelines.incoming.filters.players)
             session = self.machine.session
             try:
                 self._emit_phase(phase, session)
@@ -245,6 +246,7 @@ class Engine:
         incoming = self.pipelines.incoming
         order = 0
         capacity = threading.BoundedSemaphore(6)
+        roster_checked = False
 
         def deliver(frame: Frame, index: int, msg: ChatMessage, analysis: Analysis, rewrite: bool) -> None:
             try:
@@ -264,7 +266,7 @@ class Engine:
             decision = decide_incoming(msg, analysis, rw)
             self._emit_incident(Incident(msg=msg, analysis=analysis, decision=decision, rewrite=rw))
             if decision.display_text:
-                self._row(frame, index, f"{msg.speaker}: {decision.display_text}")
+                self._row(frame, index, overlay_chat_text(msg, decision.display_text))
 
         # 순화 하나가 오래 걸려도 다음 OCR·분석과 일반 콜 표시는 계속한다.
         with ThreadPoolExecutor(max_workers=1, thread_name_prefix="chat-rewrite") as worker:
@@ -273,7 +275,12 @@ class Engine:
                     return
                 if not source.current(frame):
                     continue
-                for line in incoming.read_frame(frame):
+                lines = incoming.read_frame(frame)
+                if lines and not roster_checked:
+                    # 첫 OCR 결과에서 한 번 조회한다. 실패하면 이번 경기 내내 같은 OCR 식별 기준을 쓴다.
+                    self.pipelines.set_players(live_players())
+                    roster_checked = True
+                for line in lines:
                     if not source.current(frame):
                         break
                     order += 1

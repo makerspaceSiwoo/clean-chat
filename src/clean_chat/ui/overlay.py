@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QListWidget, QListWidgetItem, QVBoxLayout, QWidget
 
+from clean_chat.core.pipeline import overlay_chat_text
 from clean_chat.core.schemas import Action, Incident, Level, Region
 
 
@@ -108,7 +109,7 @@ class OverlayWindow(QWidget):
 
     def show_incident(self, inc: Incident) -> None:
         if inc.decision.display_text:
-            self.append_row(0, f"{inc.msg.speaker}: {inc.decision.display_text}")
+            self.append_row(0, overlay_chat_text(inc.msg, inc.decision.display_text))
 
     def submit_input(self) -> None:
         text = self.input.text().strip()

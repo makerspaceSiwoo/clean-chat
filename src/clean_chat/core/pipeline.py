@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
 import uuid
@@ -25,6 +26,7 @@ from clean_chat.core.schemas import (
     Action,
     Analysis,
     AnalyzeRequest,
+    Channel,
     ChatMessage,
     Frame,
     Incident,
@@ -38,6 +40,12 @@ from clean_chat.core.schemas import (
     RewriteRequest,
     Source,
 )
+
+
+def overlay_chat_text(message: ChatMessage, text: str) -> str:
+    """화자 표시에만 Riot 태그를 숨기고, 본문과 세션에 저장할 화자 ID는 보존한다."""
+    channel = {Channel.TEAM: "[팀] ", Channel.ALL: "[전체] "}.get(message.channel, "")
+    return f"{channel}{message.speaker.partition('#')[0]}: {text}"
 
 
 class SentLog:
@@ -81,14 +89,13 @@ class MessageFilters:
 
     def __init__(self, modules: ModuleSet, speakers: SpeakerBook, history_size: int = 10) -> None:
         self.modules, self.speakers = modules, speakers
-        self.scenario_players: list[Player] | None = None
         self._rewrite_lock = threading.Lock()
         self.history: deque[ChatMessage] = deque(maxlen=history_size)
         self._lock = threading.Lock()
 
     @property
     def players(self) -> list[Player]:
-        return self.scenario_players if self.scenario_players is not None else self.speakers.players
+        return self.speakers.roster or self.speakers.players
 
     def reset_history(self) -> None:
         with self._lock:
@@ -215,81 +222,81 @@ class LineDedup:
 
 
 class SpeakerBook:
-    """이번 게임에서 채팅을 친 사람 목록. 사람은 닉네임 + 챔피언으로 구분한다.
+    """API 명단과 OCR 표기를 대조하고, 확인할 수 없는 이름은 읽힌 표기로 유지한다."""
 
-    OCR 이 같은 사람의 닉네임을 조금씩 다르게 읽으면(따옴표가 끼거나 한 글자가 바뀜) 신고 대상이 여러 명으로
-    갈라진다. 챔피언이 같고 닉네임이 거의 같으면 같은 사람으로 보고, 이번 경기에서
-    처음 읽은 표기로 닉네임을 맞춘다. 닉네임이 같아도 챔피언이 다르면 다른 사람이므로 건드리지 않는다.
-    """
-
-    SIMILARITY = 0.6  # 같은 챔피언일 때 같은 사람으로 볼 닉네임 유사도
-    # 깨진 머리 복구 (repair_head). 틀린 사람에게 붙으면 신고·고소장이 엉뚱한 사람에게 가므로 엄격하게 본다.
-    REPAIR_SIMILARITY = 0.75  # "닉네임+챔피언" 과 머리 끝부분의 유사도 (합성 영상의 실제 오독이 0.80)
-    REPAIR_MARGIN = 0.1  # 1등과 2등 후보의 차이. 비슷한 사람이 둘이면 복구하지 않는다
-    REPAIR_EXTRA = 8  # 머리에서 "닉네임+챔피언" 외에 허용하는 글자 수 (깨진 시간·채널 표시)
+    # 정상 시간 또는 끝 한 글자가 깨진 시간(예: "-[06:0거")과 채널만 머리에서 분리한다.
+    _PREFIX = re.compile(r"^\s*(?:-?\[?\d{1,3}:(?:\d{2}\]?|\d[^\d\s])\s*)?(?P<channel>\[(?:팀|전체)\]\s*)?")
 
     def __init__(self) -> None:
+        self.roster: list[Player] = []
         self.players: list[Player] = []
         self.said: deque[tuple[str, str]] = deque(
             maxlen=15
         )  # 최근 처리한 말 (닉네임, 내용 key) — 복구한 줄의 중복 확인용
 
     def resolve(self, message: ChatMessage) -> ChatMessage:
-        if not message.speaker or message.source != Source.OCR:
+        """닉네임은 태그를 분리해 비교한다. 오독 보정에는 같은 챔피언과 충분히 앞선 후보가 필요하다."""
+        observed, _, tag = message.speaker.partition("#")
+        scored = []
+        for player in self.roster:
+            name, _, api_tag = player.name.partition("#")
+            if tag and tag.casefold() != api_tag.casefold():
+                continue
+            if message.champion and player.champion and _key(message.champion) != _key(player.champion):
+                continue
+            if observed.casefold() == name.casefold():
+                score = 1.0
+            elif message.champion and player.champion:
+                score = SequenceMatcher(None, _key(observed), _key(name)).ratio()
+            else:
+                continue
+            scored.append((score, player.name))
+        scored.sort(reverse=True)
+        if not scored or scored[0][0] < 0.65 or (len(scored) > 1 and scored[0][0] - scored[1][0] < 0.1):
             return message
-        name = self._match(message)
-        if name is not None:
-            return message if name == message.speaker else message.model_copy(update={"speaker": name})
-        player = Player(name=message.speaker, champion=message.champion, is_me=message.is_me)
-        # 분석·순화 스레드가 이미 받은 명단은 그대로 두고 새 명단을 발행한다.
-        self.players = [*self.players, player]
-        return message
+        name = scored[0][1]
+        is_me = message.is_me or (
+            name.partition("#")[0] == settings.my_name
+            and sum(p.name.partition("#")[0] == settings.my_name for p in self.roster) == 1
+        )
+        return message.model_copy(update={"speaker": name, "is_me": is_me})
 
     def repair_head(self, text: str) -> str | None:
         """머리가 깨져 채팅으로 읽히지 않은 줄을, 이번 게임에서 이미 본 사람과 맞춰 `닉네임 (챔피언): 내용` 으로.
 
         예) "-[06:0거돌여울아렌):리신 엄마없이자랐냐" → "돌여울 (가렌): 리신 엄마없이자랐냐"
             (채팅창 뒤 HUD 때문에 시간의 "7]" 을 "거" 로, 챔피언 앞 "(" 를 못 읽음)
-        복구하지 않는 경우: `):` 가 없거나 내용이 비었음(줄이 쪼개진 화자 조각), 머리가 너무 김,
-        가장 비슷한 사람이 기준 미만, 비슷한 사람이 둘 이상. 처음 말하는 사람은 비교할 대상이 없어 복구되지 않는다.
+        복구하지 않는 경우: `):` 가 없거나 내용이 비었음(줄이 쪼개진 화자 조각), 닉네임 표기가 달라짐,
+        챔피언 복구가 어렵거나 후보가 둘 이상. 처음 말하는 사람은 비교할 대상이 없어 복구되지 않는다.
         """
         head, sep, body = text.partition("):")
         if not sep or not _key(body):
             return None
-        # 태그는 유사도로 복원하지 않는다. # 뒤의 태그와 챔피언까지 읽힌 후보만 비교한다.
-        _, hash_mark, tag_and_champion = head.partition("#")
-        known = []
+        prefix = self._PREFIX.match(head)
+        header = head[prefix.end() :].strip()
+        matches = []
         for player in self.players:
-            _, player_hash, tag = player.name.partition("#")
-            if not player.champion or hash_mark != player_hash:
+            if not player.champion or not header.startswith(player.name):
                 continue
-            if hash_mark and _key(tag_and_champion) != _key(tag + player.champion):
+            champion = header[len(player.name) :].strip()
+            if len(champion) != len(player.champion):
                 continue
-            known.append((player.name, player.champion))
-        head_key = _key(head)
-        scored = sorted(
-            ((self._tail_score(head_key, _key(name) + _key(champ)), name, champ) for name, champ in known),
-            reverse=True,
-        )
-        if not scored or scored[0][0] < self.REPAIR_SIMILARITY:
+            # 빠진 괄호와 챔피언 한 글자 오독만 복구한다. 닉네임·태그는 그대로 있어야 한다.
+            errors = sum(a != b for a, b in zip(champion, player.champion, strict=True))
+            if errors == 0 or (len(champion) >= 2 and errors == 1):
+                matches.append(player)
+        if len(matches) != 1:
             return None
-        if len(scored) > 1 and scored[0][0] - scored[1][0] < self.REPAIR_MARGIN:
-            return None
-        _, name, champion = scored[0]
-        channel = "[전체] " if "전체" in head else ""
-        return f"{channel}{name} ({champion}): {body.strip()}"
-
-    def _tail_score(self, head_key: str, want: str) -> float:
-        """머리 끝부분이 "닉네임+챔피언" 과 얼마나 같은가. 앞의 깨진 시간·채널 표시는 버리고 끝을 비교한다."""
-        if not want or len(head_key) > len(want) + self.REPAIR_EXTRA:
-            return 0.0
-        return max(
-            SequenceMatcher(None, head_key[-n:], want).ratio()
-            for n in (len(want) - 1, len(want), len(want) + 1)
-            if n > 0
-        )
+        player = matches[0]
+        return f"{prefix['channel'] or ''}{player.name} ({player.champion}): {body.strip()}"
 
     def remember(self, message: ChatMessage) -> None:
+        if message.source != Source.OCR or not message.speaker:
+            return
+        player = Player(name=message.speaker, champion=message.champion, is_me=message.is_me)
+        if player not in self.players:
+            # 순화 스레드가 이미 읽고 있는 명단은 그대로 둔다.
+            self.players = [*self.players, player]
         self.said.append((message.speaker, _key(message.text)))
 
     def said_recently(self, message: ChatMessage) -> bool:
@@ -299,22 +306,6 @@ class SpeakerBook:
             speaker == message.speaker and SequenceMatcher(None, said, body).ratio() >= BODY_SIMILARITY
             for speaker, said in self.said
         )
-
-    def _match(self, message: ChatMessage) -> str | None:
-        best, best_score = None, self.SIMILARITY
-        new_name, new_hash, new_tag = message.speaker.partition("#")
-        for player in self.players:
-            if player.champion != message.champion or player.is_me != message.is_me:
-                continue
-            if player.name == message.speaker:
-                return player.name
-            old_name, old_hash, old_tag = player.name.partition("#")
-            if not message.champion or message.is_me or (old_hash, old_tag) != (new_hash, new_tag):
-                continue
-            score = SequenceMatcher(None, _key(old_name), _key(new_name)).ratio()
-            if score >= best_score and (best is None or score > best_score):
-                best, best_score = player.name, score
-        return best
 
 
 class IncomingPipeline:
@@ -348,9 +339,9 @@ class IncomingPipeline:
         result: ParseResult = self.modules.run("parse", ParseRequest(line=line, my_name=settings.my_name))
         if result.message is None and not result.system_text:
             result = self._repaired(line) or result
-        if result.message is not None:  # 같은 사람(닉네임 + 챔피언)은 같은 닉네임 표기로 맞춘다
-            result.message = self.speakers.resolve(result.message)
+        if result.message is not None:
             self.speakers.remember(result.message)
+            result.message = self.speakers.resolve(result.message)
         return result
 
     def _repaired(self, line: RawLine) -> ParseResult | None:
@@ -367,6 +358,7 @@ class IncomingPipeline:
             capture_log.info("머리 복구 → 이미 처리한 말이라 버림: %s", fixed)
             return None
         capture_log.info("머리 복구: %s → %s", line.text, fixed)
+        result.message.raw = line.text
         return result
 
     def process_line(self, line: RawLine) -> Incident | None:
@@ -424,8 +416,8 @@ class Pipelines:
         self.incoming.dedup = LineDedup()
         self.incoming.speakers.players = []
         self.incoming.speakers.said.clear()
-        self.incoming.filters.scenario_players = None
+        self.incoming.speakers.roster = []
 
     def set_players(self, players: list[Player]) -> None:
-        """오프라인 시뮬레이터의 분석·순화용 시나리오 명단을 지정한다."""
-        self.incoming.filters.scenario_players = list(players)
+        """실시간 API 또는 시뮬레이터가 제공한 이번 경기 참가자 명단."""
+        self.incoming.speakers.roster = list(players)
