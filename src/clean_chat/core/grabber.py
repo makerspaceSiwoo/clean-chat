@@ -10,7 +10,7 @@ from queue import Queue
 from uuid import uuid4
 
 from clean_chat.core.config import settings
-from clean_chat.core.schemas import Frame, GamePhase, PhaseEvent, Player, Region
+from clean_chat.core.schemas import Frame, GamePhase, PhaseEvent, Region
 
 
 class TextChangeGate:
@@ -104,7 +104,6 @@ class ScreenGrabber:
         self._epoch = 0
         self._closed = False
         self.dropped = 0
-        self.next_roster_check = 0.0
 
     @property
     def generation(self) -> int:
@@ -122,7 +121,6 @@ class ScreenGrabber:
                 return
             self._running = True
             self.dropped = 0
-            self.next_roster_check = 0.0
             self._events.put(PhaseEvent(ts=time.time(), phase=GamePhase.IN_GAME))
 
     def invalidate(self) -> None:
@@ -162,15 +160,6 @@ class ScreenGrabber:
     def events(self) -> Iterator[PhaseEvent]:
         while (event := self._events.get()) is not None:
             yield event
-
-    def players(self) -> list[Player]:
-        from clean_chat.session.roster import live_players
-
-        now = time.monotonic()
-        if now < self.next_roster_check:
-            return []
-        self.next_roster_check = now + 5.0
-        return live_players()
 
     def stop(self) -> None:
         with self._condition:

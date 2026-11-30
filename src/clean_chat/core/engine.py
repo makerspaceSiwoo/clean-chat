@@ -61,7 +61,6 @@ class Engine:
         self._stop = threading.Event()
         self._capture_stop = threading.Event()
         self._batch_running = threading.Event()  # 게임 종료 배치 중에는 결과 화면을 닫을 수 없음
-        self._players_ready = False  # 플레이어 명단을 받았는지 (게임 로딩 중에는 빈 목록이라 다시 물어봄)
         self._thread: threading.Thread | None = None
         self._capture_thread: threading.Thread | None = None
 
@@ -169,12 +168,11 @@ class Engine:
         if phase is None:
             return
         if phase == GamePhase.IN_GAME:
-            self._players_ready = False
             self.pipelines.reset_session()
-            self._refresh_players()
             self._emit_phase(phase, self.machine.session)
             self._start_capture()
         elif phase == GamePhase.POST_GAME:
+            self.machine.set_players(self.pipelines.incoming.speakers.players)
             session = self.machine.session
             try:
                 self._emit_phase(phase, session)
@@ -201,19 +199,6 @@ class Engine:
             result = PostGameResult(session_id=session.id)
         for fn in self._result_listeners:
             fn(result)
-
-    def _refresh_players(self) -> None:
-        """플레이어 명단 갱신. 게임 로딩 중에는 Live Client Data API 가 빈 목록이라, 받을 때까지 캡처 주기마다 다시 묻는다."""
-        if self._players_ready:
-            return
-        try:
-            players = self.detector.players()
-        except Exception:
-            players = []
-        if players:
-            self._players_ready = True
-            self.pipelines.set_players(players)
-            self.machine.set_players(players)
 
     def _start_capture(self) -> None:
         self._capture_stop.clear()
@@ -247,14 +232,12 @@ class Engine:
             for frame in self.source.frames():
                 if self._capture_stop.is_set():
                     return
-                self._refresh_players()
                 for inc in incoming.process_frame(frame):
                     self._emit_incident(inc)
         else:
             for line in self.source.lines():
                 if self._capture_stop.is_set():
                     return
-                self._refresh_players()
                 if inc := incoming.process_line(line):
                     self._emit_incident(inc)
 
@@ -290,7 +273,6 @@ class Engine:
                     return
                 if not source.current(frame):
                     continue
-                self._refresh_players()
                 for line in incoming.read_frame(frame):
                     if not source.current(frame):
                         break

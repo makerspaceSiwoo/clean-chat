@@ -18,7 +18,7 @@ from PySide6.QtGui import QColor, QImage
 from clean_chat.core.engine import Engine
 from clean_chat.core.grabber import ScreenGrabber, TextChangeGate
 from clean_chat.core.pipeline import LineDedup, Pipelines
-from clean_chat.core.schemas import GamePhase, OcrResult, RawLine, Region
+from clean_chat.core.schemas import GamePhase, OcrResult, Player, RawLine, Region
 from clean_chat.modules.parse.notices import system_notice
 from clean_chat.ui.app import App
 from helpers import fixture_modules, fixture_pairs
@@ -82,7 +82,13 @@ def test_capture_buffer_bounded_order_cleanup_and_stop():
 
 def test_live_ocr_and_rewrite_do_not_block_capture_or_next_call(monkeypatch):
     src = ScreenGrabber()
-    monkeypatch.setattr(src, "players", lambda: [])
+    roster_calls = []
+
+    def external_roster():
+        roster_calls.append(True)
+        return [Player(name="불꽃남자#KR1", champion="징크스")]
+
+    monkeypatch.setattr(src, "players", external_roster, raising=False)
     roi = Region(x=0, y=0, w=400, h=150)
     entered, release_ocr = threading.Event(), threading.Event()
     rewriting, release_rewrite = threading.Event(), threading.Event()
@@ -123,6 +129,8 @@ def test_live_ocr_and_rewrite_do_not_block_capture_or_next_call(monkeypatch):
         while len(rows) < 3 and time.monotonic() < until:
             time.sleep(0.01)
         assert [n for n, _ in rows] == [2, 3, 1]
+        assert rows[-1][1].startswith("불꽃남자: ")
+        assert roster_calls == []
     finally:
         release_ocr.set()
         release_rewrite.set()

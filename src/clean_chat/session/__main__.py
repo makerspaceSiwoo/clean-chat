@@ -27,7 +27,7 @@ def main() -> int:
     try:
         for ev in detector.events():
             print(ev.model_dump_json())
-            if ev.phase == "in_game":
+            if isinstance(detector, FakePhaseDetector) and ev.phase == "in_game":
                 for p in detector.players():
                     print(f"   player: {p.model_dump_json()}")
     except NotImplementedError as e:

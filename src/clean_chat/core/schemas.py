@@ -99,7 +99,7 @@ class ReportKind(StrEnum):
 
 # ── 게임 정보 ──────────────────────────────────────────────
 class Player(BaseModel):
-    """게임 참가자. 로컬 Live Client Data API(127.0.0.1:2999) 또는 설정값에서 얻음."""
+    """게임 참가자. 실시간 앱은 OCR로 읽은 채팅 화자를 기록한다."""
 
     name: str
     champion: str | None = None
@@ -280,7 +280,7 @@ class GameSession(BaseModel):
     id: str  # 예: "20251112-125820" (시작 시각)
     started_at: float
     ended_at: float | None = None  # 게임 중이면 None
-    players: list[Player] = Field(default_factory=list)  # Live Client Data API 명단 (없으면 빈 목록)
+    players: list[Player] = Field(default_factory=list)  # 이번 경기의 화자 목록
     incidents: list[Incident] = Field(default_factory=list)
 
 

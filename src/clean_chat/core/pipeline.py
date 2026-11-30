@@ -73,24 +73,22 @@ class SentLog:
             self._sent.popleft()
 
 
-class Roster:
-    """이번 게임 플레이어 명단 1곳 (두 흐름이 같은 명단을 본다). 단계 감지기가 채운다 (Live Client Data API)."""
-
-    def __init__(self) -> None:
-        self.players: list[Player] = []
-
-
 class MessageFilters:
     """두 흐름이 같이 쓰는 처리: analyze → (조건부) rewrite. 최근 대화(history)를 기억해 analyze 에 넘긴다.
 
     흐름 A(백그라운드 스레드)와 흐름 B(입력 처리 스레드)가 동시에 부를 수 있어서 한 번에 하나씩만 실행한다.
     """
 
-    def __init__(self, modules: ModuleSet, roster: Roster, history_size: int = 10) -> None:
-        self.modules, self.roster = modules, roster
+    def __init__(self, modules: ModuleSet, speakers: SpeakerBook, history_size: int = 10) -> None:
+        self.modules, self.speakers = modules, speakers
+        self.scenario_players: list[Player] | None = None
         self._rewrite_lock = threading.Lock()
         self.history: deque[ChatMessage] = deque(maxlen=history_size)
         self._lock = threading.Lock()
+
+    @property
+    def players(self) -> list[Player]:
+        return self.scenario_players if self.scenario_players is not None else self.speakers.players
 
     def reset_history(self) -> None:
         with self._lock:
@@ -98,14 +96,14 @@ class MessageFilters:
 
     def analyze(self, message: ChatMessage) -> Analysis:
         with self._lock:
-            req = AnalyzeRequest(message=message, history=list(self.history), players=self.roster.players)
+            req = AnalyzeRequest(message=message, history=list(self.history), players=self.players)
             analysis = self.modules.run("analyze", req)
             self.history.append(message)
             return analysis
 
     def rewrite(self, message: ChatMessage, analysis: Analysis) -> Rewrite | None:
         """L1 → 욕설만 뺀 문장 / L2 이상 + 피드백 → 피드백만 다듬은 문장. 둘 다 LLM(Gemini)이라 최대 3초, 한 번에 하나씩."""
-        req = RewriteRequest(message=message, analysis=analysis, players=self.roster.players)
+        req = RewriteRequest(message=message, analysis=analysis, players=self.players)
         if analysis.level == Level.L1_MILD or (analysis.level >= Level.L2_ABUSIVE and analysis.feedback_spans):
             with self._rewrite_lock:
                 return self.modules.run("rewrite", req)
@@ -220,7 +218,7 @@ class SpeakerBook:
     """이번 게임에서 채팅을 친 사람 목록. 사람은 닉네임 + 챔피언으로 구분한다.
 
     OCR 이 같은 사람의 닉네임을 조금씩 다르게 읽으면(따옴표가 끼거나 한 글자가 바뀜) 신고 대상이 여러 명으로
-    갈라진다. 챔피언이 같고 닉네임이 거의 같으면 같은 사람으로 보고, 명단(Live Client Data API)이나
+    갈라진다. 챔피언이 같고 닉네임이 거의 같으면 같은 사람으로 보고, 이번 경기에서
     처음 읽은 표기로 닉네임을 맞춘다. 닉네임이 같아도 챔피언이 다르면 다른 사람이므로 건드리지 않는다.
     """
 
@@ -231,23 +229,24 @@ class SpeakerBook:
     REPAIR_EXTRA = 8  # 머리에서 "닉네임+챔피언" 외에 허용하는 글자 수 (깨진 시간·채널 표시)
 
     def __init__(self) -> None:
-        self.seen: list[tuple[str, str]] = []  # (닉네임, 챔피언)
+        self.players: list[Player] = []
         self.said: deque[tuple[str, str]] = deque(
             maxlen=15
         )  # 최근 처리한 말 (닉네임, 내용 key) — 복구한 줄의 중복 확인용
 
-    def resolve(self, message: ChatMessage, players: list[Player]) -> ChatMessage:
-        if not message.speaker or not message.champion or message.is_me:
+    def resolve(self, message: ChatMessage) -> ChatMessage:
+        if not message.speaker or message.source != Source.OCR:
             return message
-        known = [(p.name, p.champion) for p in players if p.champion] + self.seen
-        name = self._match(message.speaker, message.champion, known)
-        if name is None:
-            self.seen.append((message.speaker, message.champion))
-            return message
-        return message if name == message.speaker else message.model_copy(update={"speaker": name})
+        name = self._match(message)
+        if name is not None:
+            return message if name == message.speaker else message.model_copy(update={"speaker": name})
+        player = Player(name=message.speaker, champion=message.champion, is_me=message.is_me)
+        # 분석·순화 스레드가 이미 받은 명단은 그대로 두고 새 명단을 발행한다.
+        self.players = [*self.players, player]
+        return message
 
-    def repair_head(self, text: str, players: list[Player]) -> str | None:
-        """머리가 깨져 채팅으로 읽히지 않은 줄을, 이번 게임에서 이미 본 사람(또는 명단)과 맞춰 `닉네임 (챔피언): 내용` 으로.
+    def repair_head(self, text: str) -> str | None:
+        """머리가 깨져 채팅으로 읽히지 않은 줄을, 이번 게임에서 이미 본 사람과 맞춰 `닉네임 (챔피언): 내용` 으로.
 
         예) "-[06:0거돌여울아렌):리신 엄마없이자랐냐" → "돌여울 (가렌): 리신 엄마없이자랐냐"
             (채팅창 뒤 HUD 때문에 시간의 "7]" 을 "거" 로, 챔피언 앞 "(" 를 못 읽음)
@@ -257,7 +256,16 @@ class SpeakerBook:
         head, sep, body = text.partition("):")
         if not sep or not _key(body):
             return None
-        known = list(dict.fromkeys([(p.name, p.champion) for p in players if p.champion] + self.seen))
+        # 태그는 유사도로 복원하지 않는다. # 뒤의 태그와 챔피언까지 읽힌 후보만 비교한다.
+        _, hash_mark, tag_and_champion = head.partition("#")
+        known = []
+        for player in self.players:
+            _, player_hash, tag = player.name.partition("#")
+            if not player.champion or hash_mark != player_hash:
+                continue
+            if hash_mark and _key(tag_and_champion) != _key(tag + player.champion):
+                continue
+            known.append((player.name, player.champion))
         head_key = _key(head)
         scored = sorted(
             ((self._tail_score(head_key, _key(name) + _key(champ)), name, champ) for name, champ in known),
@@ -292,24 +300,30 @@ class SpeakerBook:
             for speaker, said in self.said
         )
 
-    def _match(self, speaker: str, champion: str, known: list[tuple[str, str]]) -> str | None:
+    def _match(self, message: ChatMessage) -> str | None:
         best, best_score = None, self.SIMILARITY
-        for name, champ in known:
-            if champ != champion:
+        new_name, new_hash, new_tag = message.speaker.partition("#")
+        for player in self.players:
+            if player.champion != message.champion or player.is_me != message.is_me:
                 continue
-            score = 1.0 if name == speaker else SequenceMatcher(None, _key(name), _key(speaker)).ratio()
+            if player.name == message.speaker:
+                return player.name
+            old_name, old_hash, old_tag = player.name.partition("#")
+            if not message.champion or message.is_me or (old_hash, old_tag) != (new_hash, new_tag):
+                continue
+            score = SequenceMatcher(None, _key(old_name), _key(new_name)).ratio()
             if score >= best_score and (best is None or score > best_score):
-                best, best_score = name, score
+                best, best_score = player.name, score
         return best
 
 
 class IncomingPipeline:
     """흐름 A: 다른 유저 채팅 (캡처 주기마다 자동, 백그라운드 스트림)."""
 
-    def __init__(self, modules: ModuleSet, filters: MessageFilters, sent_log: SentLog, roster: Roster) -> None:
-        self.modules, self.filters, self.sent_log, self.roster = modules, filters, sent_log, roster
+    def __init__(self, modules: ModuleSet, filters: MessageFilters, sent_log: SentLog) -> None:
+        self.modules, self.filters, self.sent_log = modules, filters, sent_log
         self.dedup = LineDedup()
-        self.speakers = SpeakerBook()
+        self.speakers = filters.speakers
 
     def process_frame(self, frame: Frame) -> list[Incident]:
         """[Windows 실제 앱] 캡처 이미지 1장 → 새 채팅 줄들 처리"""
@@ -335,13 +349,13 @@ class IncomingPipeline:
         if result.message is None and not result.system_text:
             result = self._repaired(line) or result
         if result.message is not None:  # 같은 사람(닉네임 + 챔피언)은 같은 닉네임 표기로 맞춘다
-            result.message = self.speakers.resolve(result.message, self.roster.players)
+            result.message = self.speakers.resolve(result.message)
             self.speakers.remember(result.message)
         return result
 
     def _repaired(self, line: RawLine) -> ParseResult | None:
         """머리가 깨진 줄을 이미 본 사람과 맞춰 다시 parse. 복구한 말이 최근에 이미 처리한 말이면 버린다 (중복 신고 방지)."""
-        fixed = self.speakers.repair_head(line.text, self.roster.players)
+        fixed = self.speakers.repair_head(line.text)
         if fixed is None:
             return None
         result: ParseResult = self.modules.run(
@@ -400,17 +414,18 @@ class Pipelines:
     def __init__(self, modules: ModuleSet | None = None) -> None:
         self.modules = modules or ModuleSet()
         self.sent_log = SentLog()
-        self.roster = Roster()
-        filters = MessageFilters(self.modules, self.roster)
-        self.incoming = IncomingPipeline(self.modules, filters, self.sent_log, self.roster)
+        filters = MessageFilters(self.modules, SpeakerBook())
+        self.incoming = IncomingPipeline(self.modules, filters, self.sent_log)
         self.outgoing = OutgoingPipeline(self.modules, filters, self.sent_log)
 
     def reset_session(self) -> None:
         self.sent_log.clear()
         self.incoming.filters.reset_history()
         self.incoming.dedup = LineDedup()
-        self.incoming.speakers = SpeakerBook()
-        self.set_players([])
+        self.incoming.speakers.players = []
+        self.incoming.speakers.said.clear()
+        self.incoming.filters.scenario_players = None
 
     def set_players(self, players: list[Player]) -> None:
-        self.roster.players = list(players)
+        """오프라인 시뮬레이터의 분석·순화용 시나리오 명단을 지정한다."""
+        self.incoming.filters.scenario_players = list(players)
