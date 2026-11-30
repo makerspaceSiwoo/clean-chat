@@ -23,6 +23,9 @@ class NicknameCodec:
         for name in names:
             if name:
                 canonical.setdefault(name.casefold(), name)
+                visible_name = name.partition("#")[0]
+                if visible_name:
+                    canonical.setdefault(visible_name.casefold(), visible_name)
         self.names = sorted(canonical.values(), key=len, reverse=True)
         occupied = set(_CODES.findall(" ".join(texts)))
         available = [f"플레이어_{number:04d}" for number in range(10000) if f"플레이어_{number:04d}" not in occupied]

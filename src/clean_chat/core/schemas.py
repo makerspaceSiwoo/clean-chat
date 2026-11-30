@@ -26,7 +26,8 @@ from pydantic.json_schema import SkipJsonSchema
 
 from clean_chat.core.charges import CHARGE_CATALOG, ChargeId
 
-SCHEMA_VERSION = "2.2.0"
+SCHEMA_VERSION = "2.3.0"
+# 2.3.0: RawLine.colors 추가 — 캡처에서 추정한 글자별 RGB, 없으면 생략.
 # 2.2.0: Frame.image 추가 — 앱의 실시간 캡처가 디스크에 쓰지 않고 메모리 이미지를 넘긴다 (JSON 형식은 그대로)
 #        ReportRequest.champion · ReportDraft.champion 추가 — 신고·고소 대상을 닉네임 + 챔피언으로 구분 (없으면 예전처럼 닉네임만)
 # 2.1.0: 신고·고소 초안의 원문 증거(evidence)와 적용된 혐의 ID(applied_charge_ids), ParseResult.system_text 추가
@@ -99,7 +100,7 @@ class ReportKind(StrEnum):
 
 # ── 게임 정보 ──────────────────────────────────────────────
 class Player(BaseModel):
-    """게임 참가자. 로컬 Live Client Data API(127.0.0.1:2999) 또는 설정값에서 얻음."""
+    """게임 참가자. 실시간 앱은 로컬 게임 API 명단 또는 OCR로 관찰한 화자를 사용한다."""
 
     name: str
     champion: str | None = None
@@ -138,6 +139,7 @@ class RawLine(BaseModel):
     text: str  # 예: "[팀] Hide on bush (아리): 미드 ㅂㅅ아"
     source: Source
     ocr_confidence: float | None = None
+    colors: tuple[int, ...] = Field(default=(), exclude_if=lambda colors: not colors)  # 글자별 RGB, 캡처가 있으면 제공
 
 
 class OcrResult(BaseModel):
@@ -165,6 +167,7 @@ class ChatMessage(BaseModel):
     hints: list[str] = Field(default_factory=list)  # 어떤 보정을 했나. 예: ["lexicon:ㅂㅅ", "noise_removed"]
     is_me: bool = False
     raw: str  # 원본 줄 (증거용)
+    overlay_colors: SkipJsonSchema[tuple[int, ...]] = Field(default=(), exclude=True, repr=False)  # 화면 표시 전용
     raw_norm: str | None = None  # 헤더를 표준 형식으로 복원한 줄. 본문은 text 그대로이며 증거 원문은 아님
     game_time_sec: int | None = Field(default=None, ge=0, strict=True)  # 게임 경과 초. 유닉스 캡처 시각 ts와 별개
 
@@ -280,7 +283,7 @@ class GameSession(BaseModel):
     id: str  # 예: "20251112-125820" (시작 시각)
     started_at: float
     ended_at: float | None = None  # 게임 중이면 None
-    players: list[Player] = Field(default_factory=list)  # Live Client Data API 명단 (없으면 빈 목록)
+    players: list[Player] = Field(default_factory=list)  # 이번 경기의 화자 목록
     incidents: list[Incident] = Field(default_factory=list)
 
 

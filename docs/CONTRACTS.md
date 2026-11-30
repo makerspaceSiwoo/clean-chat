@@ -37,7 +37,7 @@
 ① Frame          { id, ts, image_path, region{x,y,w,h} }
                  (앱의 실시간 캡처는 image_path 를 비우고 메모리 이미지 `image` 로 넘긴다. JSON 에는 나오지 않는다)
    OcrResult      { frame_id, lines: RawLine[] }                ← 보이는 줄 전부 (프레임 사이 중복 제거는 구성)
-   RawLine        { id, ts, text, source: ocr|demo|self_input, ocr_confidence? }
+   RawLine        { id, ts, text, source: ocr|demo|self_input, ocr_confidence?, colors? }
 ② ParseRequest   { line: RawLine, my_name }                     ← 내 입력은 source=self_input (본문만)
    ParseResult    { line_id, message: ChatMessage | null }
    ChatMessage    { id, ts, source, channel: team|all|unknown, speaker, champion?, text, text_norm, hints[], is_me, raw, raw_norm?, game_time_sec? }
@@ -77,6 +77,10 @@
 
 ### 조각(span) 규칙
 - `profanity_spans`, `feedback_spans` 는 `message.text`(원문)에 **그대로 있는** 조각입니다. 정책표가 비속어를 `**` 로 가리고(L1), rewrite 가 피드백 조각을 다듬습니다.
+
+### 채팅 색상 (2.3.0)
+
+OCR이 캡처에서 글자색을 추정하면 `RawLine.colors`에 `text`의 글자 순서대로 RGB 정수(0xRRGGBB)를 담는다. 오버레이는 닉네임 보정·순화 후 표시할 문장에 이 색을 적용한다. 텍스트만 있는 이전 입력은 흰색으로 표시한다.
 
 ### 메시지 메타데이터 (2.0.0)
 - 사용자 승인으로 `raw_norm: str | None`과 `game_time_sec: int | None`을 `ChatMessage` 내부로 이동했습니다. `ParseResult` 최상위 필드는 `line_id`·`message`뿐입니다. 두 필드의 기본값은 `None`이며 기존 ChatMessage·GameSession JSON도 읽을 수 있습니다.

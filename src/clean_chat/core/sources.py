@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Protocol
 
 from clean_chat.core.jsonl import read_jsonl
-from clean_chat.core.schemas import Frame, PhaseEvent, Player, RawLine, Region
+from clean_chat.core.schemas import Frame, PhaseEvent, RawLine, Region
 
 
 class LineSource(Protocol):
@@ -41,10 +41,6 @@ class PhaseDetector(Protocol):
     def events(self) -> Iterator[PhaseEvent]:
         """단계 이벤트 스트림. 확인할 때마다 지금 단계를 보낸다(같은 단계 반복 가능 — 상태 기계가 걸러냄).
         실제 감지기는 끝나지 않고, stop() 이 불리면 멈춘다."""
-        ...
-
-    def players(self) -> list[Player]:
-        """지금 게임의 참가자 명단 (게임 중에 호출). 모르면 빈 목록."""
         ...
 
     def stop(self) -> None: ...

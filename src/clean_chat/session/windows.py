@@ -1,4 +1,4 @@
-"""[구성 · 리드 · 🪟 Windows 전용] LCU·Live Client Data API 로 게임 단계와 플레이어 명단을 읽는 감지기.
+"""[구성 · 리드 · 🪟 Windows 전용] LCU 로 게임 단계를 읽는 감지기.
 
 읽기 전용으로만 쓴다. 채팅은 읽지 않는다(ADR-0002, ADR-0014). Windows 전용 라이브러리는 함수 안에서 import.
 관련: HANDOFF 5-2, OPEN-12(단계 이름·전환 시점 실측)
@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from pathlib import Path
 
-from clean_chat.core.schemas import GamePhase, PhaseEvent, Player
+from clean_chat.core.schemas import GamePhase, PhaseEvent
 
 
 class LcuPhaseDetector:
@@ -31,18 +31,6 @@ class LcuPhaseDetector:
         관련: OPEN-12
         """
         raise NotImplementedError("session 담당: events")
-
-    def players(self) -> list[Player]:
-        """게임 중 참가자 명단. Live Client Data API(https://127.0.0.1:2999/liveclientdata/playerlist).
-
-        입력: 없음 → 출력: Player 목록 (내 소환사는 is_me=True, activeplayername 과 비교)
-        예) [{"summonerName": "불꽃남자", "championName": "Jinx", "team": "ORDER", "position": "BOTTOM"}, ...]
-            → Player(name="불꽃남자", champion="징크스", team="ORDER", position="BOTTOM")
-        순서: _get_live_client_json("playerlist") → _to_players
-        주의: 게임 로딩 중에는 응답이 없다(연결 거부) → 빈 목록. 자체 서명 인증서라 검증을 끈다(로컬 주소 한정).
-        관련: OPEN-11(플레이어 명단), policy 의 공격 대상 추정
-        """
-        raise NotImplementedError("session 담당: players")
 
     def stop(self) -> None:
         """events() 반복을 멈춘다 (앱 종료 시)."""
@@ -70,14 +58,6 @@ class LcuPhaseDetector:
             "Lobby"/"Matchmaking"/"ChampSelect"/"None"/None → IDLE
         주의: 위 표는 가정이다. 실제 단계 이름과 순서를 실측해서 고친다(OPEN-12).
         """
-        raise NotImplementedError
-
-    def _get_live_client_json(self, path: str) -> object | None:
-        """GET https://127.0.0.1:2999/liveclientdata/<path> → JSON. 게임 중이 아니면 None."""
-        raise NotImplementedError
-
-    def _to_players(self, playerlist: object) -> list[Player]:
-        """Live Client Data playerlist JSON → Player 목록. 챔피언 영문 이름 → 한글 표기 변환 포함."""
         raise NotImplementedError
 
     @staticmethod

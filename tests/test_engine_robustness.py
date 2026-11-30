@@ -3,7 +3,6 @@
 import threading
 
 from clean_chat.core.engine import Engine
-from clean_chat.core.jsonl import read_jsonl
 from clean_chat.core.pipeline import Pipelines, SentLog
 from clean_chat.core.schemas import GamePhase, Player, PostGameResult
 from clean_chat.core.sources import DemoLineSource
@@ -11,27 +10,23 @@ from clean_chat.session.fake import FakePhaseDetector
 from helpers import SCENARIO, fixture_modules
 
 
-class LoadingDetector(FakePhaseDetector):
-    """게임 로딩 중에는 명단이 비어 있다가 몇 번 물어본 뒤 생기는 감지기 (Live Client Data API 흉내)."""
-
-    def __init__(self, empty_times: int) -> None:
-        super().__init__(SCENARIO / "phases.jsonl", SCENARIO / "players.jsonl")
-        self.calls, self.empty_times = 0, empty_times
-
-    def players(self) -> list[Player]:
-        self.calls += 1
-        return [] if self.calls <= self.empty_times else super().players()
-
-
 def _engine(detector) -> Engine:
     return Engine(Pipelines(fixture_modules()), DemoLineSource(SCENARIO / "lines.jsonl", delay_sec=0), detector)
 
 
-def test_players_are_polled_until_loading_finishes():
-    eng = _engine(LoadingDetector(empty_times=3))
+def test_offline_replay_uses_chat_speakers_even_when_detector_has_player_names(monkeypatch):
+    detector = FakePhaseDetector(SCENARIO / "phases.jsonl")
+    calls = []
+    monkeypatch.setattr(
+        detector, "players", lambda: calls.append(True) or [Player(name="달빛고양이#KR1", champion="제드")]
+    )
+    eng = _engine(detector)
     eng.start(block=True)
+
     session = eng.repository.load("20251112-125820")
-    assert session.players == read_jsonl(SCENARIO / "players.jsonl", Player)
+    assert calls == []
+    assert [p.name for p in session.players] == ["밤하늘별", "달빛고양이", "불꽃남자", "얼음땡"]
+    assert session.incidents[1].msg.speaker == "달빛고양이"
 
 
 def test_batch_failure_still_emits_result_and_keeps_detecting():

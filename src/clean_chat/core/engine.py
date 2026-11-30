@@ -16,10 +16,11 @@ import traceback
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 
+from clean_chat.core.chat_colors import ColoredText
 from clean_chat.core.game import GameStateMachine, MemorySessionRepository, PostGameBatch, SessionRepository
 from clean_chat.core.grabber import ScreenGrabber
 from clean_chat.core.modules import ModuleNotImplemented
-from clean_chat.core.pipeline import Pipelines
+from clean_chat.core.pipeline import Pipelines, overlay_chat_line
 from clean_chat.core.policy import decide_incoming
 from clean_chat.core.schemas import (
     Analysis,
@@ -34,6 +35,7 @@ from clean_chat.core.schemas import (
 )
 from clean_chat.core.sources import FrameSource, LineSource, PhaseDetector
 from clean_chat.modules.parse.notices import system_notice
+from clean_chat.session.roster import live_players
 
 IncidentListener = Callable[[Incident], None]
 PhaseListener = Callable[[GamePhase, GameSession | None], None]
@@ -52,7 +54,7 @@ class Engine:
         self.repository = repository or MemorySessionRepository()
         self.machine = GameStateMachine()
         self.batch = PostGameBatch(pipelines.modules)
-        self._row_listeners: list[Callable[[int, int, str], None]] = []
+        self._row_listeners: list[Callable[[int, int, ColoredText], None]] = []
         self._incident_listeners: list[IncidentListener] = []
         self._phase_listeners: list[PhaseListener] = []
         self._result_listeners: list[ResultListener] = []
@@ -61,7 +63,6 @@ class Engine:
         self._stop = threading.Event()
         self._capture_stop = threading.Event()
         self._batch_running = threading.Event()  # 게임 종료 배치 중에는 결과 화면을 닫을 수 없음
-        self._players_ready = False  # 플레이어 명단을 받았는지 (게임 로딩 중에는 빈 목록이라 다시 물어봄)
         self._thread: threading.Thread | None = None
         self._capture_thread: threading.Thread | None = None
 
@@ -71,9 +72,12 @@ class Engine:
         self._incident_listeners.append(fn)
 
     def on_row(self, fn: Callable[[int, int, str], None]) -> None:
+        self.on_styled_row(lambda generation, order, line: fn(generation, order, line.text))
+
+    def on_styled_row(self, fn: Callable[[int, int, ColoredText], None]) -> None:
         self._row_listeners.append(fn)
 
-    def _row(self, frame: Frame, order: int, text: str) -> None:
+    def _row(self, frame: Frame, order: int, text: ColoredText) -> None:
         for fn in self._row_listeners:
             fn(int(frame.id.partition("-")[0]), order, text)
 
@@ -169,12 +173,11 @@ class Engine:
         if phase is None:
             return
         if phase == GamePhase.IN_GAME:
-            self._players_ready = False
             self.pipelines.reset_session()
-            self._refresh_players()
             self._emit_phase(phase, self.machine.session)
             self._start_capture()
         elif phase == GamePhase.POST_GAME:
+            self.machine.set_players(self.pipelines.incoming.filters.players)
             session = self.machine.session
             try:
                 self._emit_phase(phase, session)
@@ -201,19 +204,6 @@ class Engine:
             result = PostGameResult(session_id=session.id)
         for fn in self._result_listeners:
             fn(result)
-
-    def _refresh_players(self) -> None:
-        """플레이어 명단 갱신. 게임 로딩 중에는 Live Client Data API 가 빈 목록이라, 받을 때까지 캡처 주기마다 다시 묻는다."""
-        if self._players_ready:
-            return
-        try:
-            players = self.detector.players()
-        except Exception:
-            players = []
-        if players:
-            self._players_ready = True
-            self.pipelines.set_players(players)
-            self.machine.set_players(players)
 
     def _start_capture(self) -> None:
         self._capture_stop.clear()
@@ -247,14 +237,12 @@ class Engine:
             for frame in self.source.frames():
                 if self._capture_stop.is_set():
                     return
-                self._refresh_players()
                 for inc in incoming.process_frame(frame):
                     self._emit_incident(inc)
         else:
             for line in self.source.lines():
                 if self._capture_stop.is_set():
                     return
-                self._refresh_players()
                 if inc := incoming.process_line(line):
                     self._emit_incident(inc)
 
@@ -262,6 +250,7 @@ class Engine:
         incoming = self.pipelines.incoming
         order = 0
         capacity = threading.BoundedSemaphore(6)
+        roster_checked = False
 
         def deliver(frame: Frame, index: int, msg: ChatMessage, analysis: Analysis, rewrite: bool) -> None:
             try:
@@ -281,7 +270,7 @@ class Engine:
             decision = decide_incoming(msg, analysis, rw)
             self._emit_incident(Incident(msg=msg, analysis=analysis, decision=decision, rewrite=rw))
             if decision.display_text:
-                self._row(frame, index, f"{msg.speaker}: {decision.display_text}")
+                self._row(frame, index, overlay_chat_line(msg, decision.display_text))
 
         # 순화 하나가 오래 걸려도 다음 OCR·분석과 일반 콜 표시는 계속한다.
         with ThreadPoolExecutor(max_workers=1, thread_name_prefix="chat-rewrite") as worker:
@@ -290,8 +279,12 @@ class Engine:
                     return
                 if not source.current(frame):
                     continue
-                self._refresh_players()
-                for line in incoming.read_frame(frame):
+                lines = incoming.read_frame(frame)
+                if lines and not roster_checked:
+                    # 첫 OCR 결과에서 한 번 조회한다. 실패하면 이번 경기 내내 같은 OCR 식별 기준을 쓴다.
+                    self.pipelines.set_players(live_players())
+                    roster_checked = True
+                for line in lines:
                     if not source.current(frame):
                         break
                     order += 1
@@ -302,7 +295,7 @@ class Engine:
                         if not notice:
                             incoming.dedup.retry(line)  # 채팅도 시스템 문구도 아님 → 다르게 읽히면 다시 본다
                         elif source.current(frame):
-                            self._row(frame, order, notice)
+                            self._row(frame, order, ColoredText(line.text, line.colors).restyle(notice))
                         continue
                     if self.pipelines.sent_log.is_echo(msg):
                         continue

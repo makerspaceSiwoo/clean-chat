@@ -35,7 +35,7 @@ from clean_chat.modules.analyze import lexicon
 from clean_chat.modules.analyze.champions import names_of, roles_of
 
 logger = logging.getLogger(__name__)
-VERSION = "jev-prompt-0.2"  # 0.2: 고소는 나를 부른 말에만 — 나의 닉네임·챔피언·포지션을 기준에 넣음
+VERSION = "jev-prompt-0.3"  # 0.2: 고소는 나를 부른 말에만 — 나의 닉네임·챔피언·포지션을 기준에 넣음 · 0.3: * = 게임이 가린 욕설
 IMPL_TIMEOUT_VAR = "CLEAN_CHAT_JEV_TIMEOUT"  # 실시간 1문장 (기본 3초. 넘으면 로컬 규칙 + 모델로 넘어간다)
 JUDGE_TIMEOUT_VAR = "CLEAN_CHAT_JEV_JUDGE_TIMEOUT"  # 게임 1판 (기본 60초)
 EXAMPLES_FILE = Path(__file__).with_name("jev_examples.py")
@@ -51,7 +51,8 @@ GAME_SOURCES = ("judge_games.jsonl", "judge_blind_games.jsonl")  # 앞의 파일
 IMPL_TASK = (
     "리그 오브 레전드 게임 채팅 한 줄을 보고, 그 말이 누구를 향해 얼마나 나쁜지 판단한다. "
     "'판단할 채팅' 한 줄만 판단하고, '앞 대화' 와 '명단' 은 누구에게 한 말인지 알아내는 데만 쓴다. "
-    "채팅은 parse 가 우회 표기를 복원한 문장이다 (시1발·tlqkf → 시발, ㅂㅅ → 병신). 원문도 함께 준다."
+    "채팅은 우회 표기를 복원한 문장이다 (시1발·tlqkf → 시발, 7ㅐ새77ㅣ → 개새끼, 뷰우우웅신 → 븅신). 원문도 함께 준다. "
+    "* 는 게임이 금칙어를 가린 자리다 — * 가 있으면 그 자리에 욕설이 있었던 것이다."
 )
 LEVEL_RULES = """\
 등급

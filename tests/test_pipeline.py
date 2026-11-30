@@ -47,7 +47,17 @@ def test_demo_game_wiring():
     assert [i.decision.action for i in incidents] == ["show", "show_rewritten", "show_rewritten", "hide", "hide"]
     assert [i.decision.display_text for i in incidents][1] == "아 내가 실수함"
     session = eng.repository.load("20251112-125820")
-    assert session == read_jsonl(FIXTURES / "report" / "input.jsonl", ReportRequest)[0].session  # 같은 시나리오
+    expected = read_jsonl(FIXTURES / "report" / "input.jsonl", ReportRequest)[0].session
+    assert session == expected.model_copy(
+        update={
+            "players": [
+                Player(name="밤하늘별", champion="가렌"),
+                Player(name="달빛고양이", champion="제드"),
+                Player(name="불꽃남자", champion="징크스"),
+                Player(name="얼음땡", champion="다리우스"),
+            ]
+        }
+    )
     (result,) = results
     assert [(r.kind, r.speaker) for r in result.reports] == [
         (ReportKind.REPORT, "불꽃남자"),
@@ -71,7 +81,8 @@ def test_analyze_gets_history_and_players():
     mods = fixture_modules(analyze=lambda req: seen.append(req) or base.run("analyze", req))
     _engine(mods).start(block=True)
     assert [m.id for m in seen[-1].history] == ["L0", "L2", "L3", "L4"]
-    assert seen[-1].players == read_jsonl(SCENARIO / "players.jsonl", Player)
+    assert [p.name for p in seen[0].players] == ["밤하늘별"]
+    assert [p.name for p in seen[-1].players] == ["밤하늘별", "달빛고양이", "불꽃남자", "얼음땡"]
 
 
 def test_outgoing_flow_uses_parse_with_self_input():
@@ -278,36 +289,14 @@ def _analysis_for(base: ModuleSet, req):
     return base.run("analyze", req)
 
 
-def test_speaker_is_one_person_per_nickname_and_champion():
-    """닉네임 + 챔피언이 한 사람이다. 닉네임 오독은 같은 챔피언 안에서만 한 사람으로 모은다."""
-    from clean_chat.core.pipeline import SpeakerBook
-    from clean_chat.core.schemas import ChatMessage, Player
-
-    def msg(speaker: str, champion: str | None) -> ChatMessage:
-        return ChatMessage(
-            id="m",
-            ts=0,
-            source="ocr",
-            channel="all",
-            speaker=speaker,
-            champion=champion,
-            text="x",
-            text_norm="x",
-            raw="x",
-        )
-
-    book = SpeakerBook()  # 명단 없음 → 처음 읽은 표기로 맞춘다
-    assert book.resolve(msg("밤하늘 별", "나서스"), []).speaker == "밤하늘 별"
-    assert book.resolve(msg("밤하늘 ’  별", "나서스"), []).speaker == "밤하늘 별"  # 실제 게임의 오독
-    assert book.resolve(msg("밤하늘 벌", "나서스"), []).speaker == "밤하늘 별"
-    assert book.resolve(msg("밤하늘 별", "티모"), []).speaker == "밤하늘 별"  # 같은 닉네임, 다른 사람
-    assert ("밤하늘 별", "티모") in book.seen and ("밤하늘 별", "나서스") in book.seen
-    assert book.resolve(msg("전혀다른이름", "나서스"), []).speaker == "전혀다른이름"  # 상대 팀의 같은 챔피언
-    assert book.resolve(msg("밤하늘 별", None), []).speaker == "밤하늘 별"  # 챔피언을 모르면 그대로
-
-    roster = [Player(name="밤하늘별", champion="가렌"), Player(name="초코우유", champion="리신")]
-    assert SpeakerBook().resolve(msg("밤하늘벌", "가렌"), roster).speaker == "밤하늘별"  # 명단의 표기로 맞춘다
-    assert SpeakerBook().resolve(msg("밤하늘벌", "리신"), roster).speaker == "밤하늘벌"  # 챔피언이 다르면 그대로
+def test_similar_ocr_names_keep_their_spelling_even_on_the_same_champion():
+    incoming = _real_parse_pipeline()
+    names = ["밤하늘 별", "밤하늘 ’  별", "밤하늘 벌", "밤하늘 별"]
+    for i, name in enumerate(names):
+        line = _raw(i, f"{name} (나서스): 정글 합류")
+        msg = incoming.parse(line).message
+        assert (msg.speaker, msg.raw) == (name, line.text)
+    assert [p.name for p in incoming.speakers.players] == names[:3]
 
 
 # ── 깨진 채팅 머리 복구 (합성 영상 점검 2026-11-28) ─────────────────────────────────
@@ -330,6 +319,7 @@ def test_broken_head_is_repaired_with_a_speaker_seen_before():
         incoming.speakers.said.clear()
         msg = incoming.parse(_raw(1, broken)).message
         assert msg is not None, broken
+        assert msg.raw == broken
         assert (msg.speaker, msg.champion, msg.text) == ("돌여울", "가렌", "리신 엄마없이자랐냐")
 
 
@@ -343,11 +333,15 @@ def test_broken_head_is_not_repaired_when_two_people_are_similar():
     from clean_chat.core.pipeline import SpeakerBook
 
     book = SpeakerBook()
-    book.seen = [("돌여울", "가렌"), ("돌여을", "가렌")]  # 블라인드 픽: 양 팀에 가렌이 둘
-    assert book.repair_head("-[06:0거돌여어가렌):리신 엄마없이자랐냐", []) is None  # 둘 다 0.8 → 고르지 않는다
+    book.players = [
+        Player(name="돌여울", champion="가렌"),
+        Player(name="돌여을", champion="가렌"),
+    ]  # 블라인드 픽: 양 팀에 가렌이 둘
+    assert book.repair_head("-[06:0거큰돌여울가렌): 리신 합류") is None
+    assert book.repair_head("-[06:0거돌여어가렌):리신 엄마없이자랐냐") is None  # 닉네임이 다르다
     assert (
-        book.repair_head("-[06:0거돌여울아렌):리신 엄마없이자랐냐", []) == "돌여울 (가렌): 리신 엄마없이자랐냐"
-    )  # 0.8 대 0.6
+        book.repair_head("-[06:0거돌여울아렌):리신 엄마없이자랐냐") == "돌여울 (가렌): 리신 엄마없이자랐냐"
+    )  # 닉네임이 그대로 남아 있다
 
 
 @pytest.mark.parametrize(
@@ -362,8 +356,8 @@ def test_other_lines_are_not_repaired(text):
     from clean_chat.core.pipeline import SpeakerBook
 
     book = SpeakerBook()
-    book.seen = [("돌여울", "가렌")]
-    assert book.repair_head(text, []) is None
+    book.players = [Player(name="돌여울", champion="가렌")]
+    assert book.repair_head(text) is None
 
 
 def test_repaired_line_already_processed_is_not_counted_twice():
@@ -373,8 +367,40 @@ def test_repaired_line_already_processed_is_not_counted_twice():
     assert incoming.parse(_raw(1, "-[06:0거돌여울아렌):리신 엄마없이자랐냐")).message is None
 
 
-def test_roster_is_used_for_repair_too():
+def test_roster_corrects_ocr_speaker_and_preserves_raw_and_channel():
+    from clean_chat.modules.parse.impl import run as parse_run
+
+    pipes = Pipelines(fixture_modules(parse=parse_run))
+    pipes.set_players([Player(name="달빛고양이#KR1", champion="제드"), Player(name="돌여울", champion="가렌")])
+    incoming = pipes.incoming
+    assert incoming.parse(_raw(0, "-[06:0거돌여울아렌): 리신 합류")).message is None
+    from clean_chat.core.pipeline import overlay_chat_text
+
+    line = _raw(1, "[전체] 달빛고양잉 (제드): 미드 #1")
+    msg = incoming.parse(line).message
+    assert msg.speaker == "달빛고양이#KR1" and msg.raw == line.text
+    assert overlay_chat_text(msg, msg.text) == "[전체] 달빛고양이 (제드): 미드 #1"
+    pipes.set_players([Player(name="달빛고양이#KR1", champion="제드"), Player(name="달빛고양이#KR2", champion="제드")])
+    assert incoming.parse(line).message.speaker == "달빛고양잉"
+    tagged = incoming.parse(_raw(2, "[팀] 달빛고양이#KR2 (제드): 합류")).message
+    assert (
+        tagged.speaker == "달빛고양이#KR2" and overlay_chat_text(tagged, tagged.text) == "[팀] 달빛고양이 (제드): 합류"
+    )
+
+
+def test_visible_tags_are_preserved_only_on_matching_ocr_names():
     incoming = _real_parse_pipeline()
-    incoming.roster.players = [Player(name="돌여울", champion="가렌"), Player(name="여름비", champion="아리")]
-    msg = incoming.parse(_raw(0, "-[06:0거돌여울아렌):리신 엄마없이자랐냐")).message
-    assert msg is not None and msg.speaker == "돌여울"
+    for i, name in enumerate(["달빛고양이#KR1", "달빛고양이", "달빛고양이#KR2"]):
+        assert incoming.parse(_raw(i, f"{name} (제드): 미드 미아")).message.speaker == name
+    assert incoming.parse(_raw(4, "-[06:0거달빛고양이#KR3제드): 리신 합류")).message is None
+
+
+def test_reset_forgets_ocr_names_for_both_analysis_and_header_repair():
+    from clean_chat.modules.parse.impl import run as parse_run
+
+    pipes = Pipelines(fixture_modules(parse=parse_run))
+    pipes.incoming.parse(_raw(0, "돌여울 (가렌): 정글 합류"))
+    assert pipes.outgoing.filters.players == [Player(name="돌여울", champion="가렌")]
+    pipes.reset_session()
+    assert pipes.outgoing.filters.players == []
+    assert pipes.incoming.parse(_raw(1, "-[06:0거돌여울아렌): 리신 합류")).message is None

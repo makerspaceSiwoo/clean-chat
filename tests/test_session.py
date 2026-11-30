@@ -1,7 +1,9 @@
 """session (구성): 단계 감지기와 세션 저장소."""
 
+import json
 import subprocess
 import sys
+from unittest.mock import Mock
 
 import pytest
 
@@ -53,3 +55,41 @@ def test_jsonl_repository_round_trip(tmp_path):
 def test_relative_output_paths_resolve_from_repo_root():
     assert resolve_repo_path(".clean-chat/complaints") == ROOT / ".clean-chat" / "complaints"
     assert resolve_repo_path(ROOT / "x") == ROOT / "x"
+
+
+@pytest.mark.parametrize(
+    ("payload", "names"),
+    [
+        (
+            [
+                {"summonerName": "별빛", "riotId": "별빛#ABC"},
+                {"riotIdGameName": "달빛", "riotIdTagLine": "KR1"},
+                {"summonerName": "햇빛"},
+                {},
+            ],
+            ["별빛#ABC", "달빛#KR1", "햇빛"],
+        ),
+        ({"error": "unavailable"}, []),
+    ],
+)
+def test_live_playerlist_reads_riot_ids(monkeypatch, payload, names):
+    from clean_chat.session import roster
+
+    connection = Mock()
+    response = connection.getresponse.return_value
+    response.status = 200
+    response.read.return_value = json.dumps(payload).encode()
+    monkeypatch.setattr(roster, "HTTPSConnection", lambda *a, **kw: connection)
+    assert [p.name for p in roster.live_players()] == names
+    connection.request.assert_called_once_with("GET", "/liveclientdata/playerlist")
+    connection.close.assert_called_once()
+
+
+def test_live_playerlist_offline_allows_ocr_fallback(monkeypatch):
+    from clean_chat.session import roster
+
+    connection = Mock()
+    connection.request.side_effect = ConnectionRefusedError()
+    monkeypatch.setattr(roster, "HTTPSConnection", lambda *a, **kw: connection)
+    assert roster.live_players() == []
+    connection.close.assert_called_once()

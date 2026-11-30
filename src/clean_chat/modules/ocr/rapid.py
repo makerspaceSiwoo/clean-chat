@@ -31,16 +31,30 @@ class RapidOcr:
         )
         self._lock = Lock()
 
+    def _detect(self, rgb):
+        with self._lock:
+            result = self._reader(rgb[:, :, ::-1].copy())
+        print(f"OCR 응답시간: {result.elapse:.3f}초", flush=True)
+        return [] if result.txts is None else list(zip(result.boxes, result.txts, result.scores, strict=True))
+
     def read(self, image: object) -> list[tuple[str, float]]:
-        """Pillow RGB → BGR. 행 조각을 왼쪽부터 합쳐 반환한다."""
         import numpy as np
 
-        with self._lock:
-            result = self._reader(np.asarray(image.convert("RGB"))[:, :, ::-1].copy())
-        # SDK의 검출·인식 시간 합계만 사용한다. 다운로드·모델 로딩·락 대기는 제외된다.
-        print(f"OCR 응답시간: {result.elapse:.3f}초", flush=True)
-        if result.txts is None:
-            return []
         from .layout import group_rows
 
-        return group_rows(list(zip(result.boxes, result.txts, result.scores, strict=True)))
+        return group_rows(self._detect(np.asarray(image.convert("RGB"))))
+
+    def read_colored(self, image):
+        import numpy as np
+
+        from clean_chat.core.chat_colors import ColoredText
+
+        from .colors import read_colors
+        from .layout import row_parts
+
+        rgb = np.asarray(image)
+        rows = row_parts(self._detect(rgb))
+        return [
+            (ColoredText.join([read_colors(rgb, box, text) for box, text, _ in row]), min(score for _, _, score in row))
+            for row in rows
+        ]

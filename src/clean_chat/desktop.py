@@ -117,7 +117,7 @@ def app() -> None:
         from clean_chat.session.fake import FakePhaseDetector
 
         source = DemoLineSource(SCENARIO / "lines.jsonl", delay_sec=1.0)
-        detector = FakePhaseDetector(SCENARIO / "phases.jsonl", SCENARIO / "players.jsonl", delay_sec=1.0)
+        detector = FakePhaseDetector(SCENARIO / "phases.jsonl", delay_sec=1.0)
     elif sys.platform in {"win32", "darwin"}:
         from clean_chat.core.grabber import ScreenGrabber
 

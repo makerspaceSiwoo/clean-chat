@@ -18,7 +18,7 @@ from PySide6.QtGui import QColor, QImage
 from clean_chat.core.engine import Engine
 from clean_chat.core.grabber import ScreenGrabber, TextChangeGate
 from clean_chat.core.pipeline import LineDedup, Pipelines
-from clean_chat.core.schemas import GamePhase, OcrResult, RawLine, Region
+from clean_chat.core.schemas import GamePhase, OcrResult, Player, RawLine, Region
 from clean_chat.modules.parse.notices import system_notice
 from clean_chat.ui.app import App
 from helpers import fixture_modules, fixture_pairs
@@ -80,9 +80,16 @@ def test_capture_buffer_bounded_order_cleanup_and_stop():
     src.stop()
 
 
-def test_live_ocr_and_rewrite_do_not_block_capture_or_next_call(monkeypatch):
+@pytest.mark.parametrize("api_available", [True, False])
+def test_live_ocr_and_rewrite_do_not_block_capture_or_next_call(monkeypatch, api_available):
     src = ScreenGrabber()
-    monkeypatch.setattr(src, "players", lambda: [])
+    roster_calls = []
+
+    def external_roster():
+        roster_calls.append(True)
+        return [Player(name="불꽃남자#KR1", champion="징크스")] if api_available else []
+
+    monkeypatch.setattr("clean_chat.core.engine.live_players", external_roster)
     roi = Region(x=0, y=0, w=400, h=150)
     entered, release_ocr = threading.Event(), threading.Event()
     rewriting, release_rewrite = threading.Event(), threading.Event()
@@ -123,6 +130,16 @@ def test_live_ocr_and_rewrite_do_not_block_capture_or_next_call(monkeypatch):
         while len(rows) < 3 and time.monotonic() < until:
             time.sleep(0.01)
         assert [n for n, _ in rows] == [2, 3, 1]
+        assert rows[-1][1].startswith("[팀] 불꽃남자 (징크스): ")
+        incident = next(i for i in engine.machine.session.incidents if i.msg.id == "L3")
+        assert incident.msg.speaker == ("불꽃남자#KR1" if api_available else "불꽃남자")
+        from clean_chat.core.schemas import ReportRequest
+        from clean_chat.modules.report.impl import run as report
+
+        draft = report(ReportRequest(kind="report", session=engine.machine.session, speaker=incident.msg.speaker))
+        assert draft.text.splitlines()[0] == f"신고 대상: {incident.msg.speaker}"
+        assert "L3" in draft.incident_ids
+        assert roster_calls == [True]
     finally:
         release_ocr.set()
         release_rewrite.set()
@@ -370,3 +387,44 @@ def test_mac_permission_request_survives_restart_and_honors_os_state(tmp_path, m
     allowed = False
     assert not window_bounds.capture_allowed()
     assert len(requests) == 1
+
+
+def test_overlay_renders_source_colors_and_only_filtered_text():
+    from collections import Counter
+
+    from PySide6.QtWidgets import QApplication
+
+    from clean_chat.core.chat_colors import ColoredText
+    from clean_chat.core.pipeline import Pipelines, overlay_chat_line
+    from clean_chat.core.schemas import RawLine
+    from clean_chat.modules.parse.impl import run as parse
+    from clean_chat.ui.overlay import OverlayWindow
+
+    app = QApplication.instance() or QApplication([])
+    header = "[09:15] [전체] 별밤 (제드): "
+    quarter = header.index("별밤")
+    source = header + "지워질 말 합류"
+    colors = (0x6CADFF,) * quarter + (0xFF5151,) * (len(header) - quarter) + (0xFCAA33,) * (len(source) - len(header))
+    line = RawLine(id="color", ts=0, source="ocr", text=source, colors=colors)
+    message = (
+        Pipelines(fixture_modules(parse=parse)).incoming.parse(line).message.model_copy(update={"speaker": "별밤#KR1"})
+    )
+    row = overlay_chat_line(message, "<합류>")
+    assert row.text == header + "<합류>"
+    assert row.colors == colors[: len(header)] + (0xFCAA33,) * len("<합류>")
+
+    overlay = OverlayWindow(lambda _: None)
+    overlay.resize(430, 200)
+    overlay.append_row(3, row)
+    overlay.append_row(1, ColoredText("plain fallback"))
+    overlay.show()
+    app.processEvents()
+    assert overlay.chat.item(1).text() == row.text
+    image = overlay.chat.viewport().grab().toImage()
+    pixels = Counter(image.pixel(x, y) & 0xFFFFFF for x in range(image.width()) for y in range(image.height()))
+    # OS별 글꼴의 안티앨리어싱이 획 중심 픽셀도 조금 어둡게 만들 수 있다.
+    for expected in (0xFFFFFF, 0x6CADFF, 0xFF5151, 0xFCAA33):
+        assert any(max(abs((rgb >> k & 255) - (expected >> k & 255)) for k in (16, 8, 0)) < 30 for rgb in pixels), hex(
+            expected
+        )
+    overlay.close()

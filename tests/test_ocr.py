@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from clean_chat.core.chat_colors import ColoredText
 from clean_chat.core.config import FIXTURES
 from clean_chat.core.schemas import Frame, Region, Source
 from clean_chat.modules.ocr import impl
@@ -20,9 +21,9 @@ def test_fast_path_uses_original_size_and_exactly_one_ocr_call(frame, monkeypatc
     calls = []
 
     class Engine:
-        def read(self, image):
+        def read_colored(self, image):
             calls.append((image.size, image.mode))
-            return [("ㅋㅋㅋㅋ ㅗㅗㅗ ㅅㅂ", None)]
+            return [(ColoredText("ㅋㅋㅋㅋ ㅗㅗㅗ ㅅㅂ"), None)]
 
     monkeypatch.setattr(impl, "_get_engine", Engine)
     result = impl.run(frame)
@@ -60,10 +61,10 @@ def test_run_preserves_order_system_lines_and_duplicates(frame, monkeypatch):
     def read(image):
         observed.append((image.mode, image.size))
         return [
-            ("[팀] 테스트 (가렌): 야 정글", 0.9),
-            ("용 먼저 가자", 0.8),
-            ("테스트 (리신)님이 신호를 보냈습니다", 0.7),
-            ("[팀] 테스트 (가렌): 화이팅", None),
+            (ColoredText("[팀] 테스트 (가렌): 야 정글"), 0.9),
+            (ColoredText("용 먼저 가자"), 0.8),
+            (ColoredText("테스트 (리신)님이 신호를 보냈습니다"), 0.7),
+            (ColoredText("[팀] 테스트 (가렌): 화이팅"), None),
         ]
 
     monkeypatch.setattr(impl, "_read_lines", read)
@@ -82,7 +83,7 @@ def test_run_preserves_order_system_lines_and_duplicates(frame, monkeypatch):
 
 
 def test_empty_result(frame, monkeypatch):
-    monkeypatch.setattr(impl, "_read_lines", lambda image: [("  ", None)])
+    monkeypatch.setattr(impl, "_read_lines", lambda image: [(ColoredText("  "), None)])
     assert impl.run(frame).lines == []
 
 
@@ -120,7 +121,7 @@ def test_failure_returns_empty_result_and_logs_cause(frame, monkeypatch, caplog,
 
     monkeypatch.setattr(impl, "_load_image", lambda path: FakeImage())
     monkeypatch.setattr(impl, "_preprocess", lambda image: FakeImage())
-    monkeypatch.setattr(impl, "_read_lines", lambda image: [("다음 프레임", 0.9)])
+    monkeypatch.setattr(impl, "_read_lines", lambda image: [(ColoredText("다음 프레임"), 0.9)])
     assert impl.run(frame).lines[0].text == "다음 프레임"
 
 
@@ -137,7 +138,9 @@ def test_merge_keeps_messages_and_unknown_confidence():
         ("둘째 줄", 0.9),
         ("[전체] 다른 사람: 새 메시지", 0.8),
     ]
-    assert impl._merge_wrapped_lines(lines) == [
+    assert [
+        (part.text, score) for part, score in impl._merge_wrapped_lines([(ColoredText(t), c) for t, c in lines])
+    ] == [
         ("단독 줄", 0.9),
         ("다른 단독 줄", 0.8),
         ("[팀] 테스트: 첫 줄 둘째 줄", None),
@@ -244,7 +247,8 @@ def test_retry_requires_preserved_content():
 
 def test_damaged_next_header_is_not_merged():
     lines = [("[팀] 테스트: 첫 문장", None), ("[71111 테스트 (가렌 ㅋㅋㅋㅋ", None)]
-    assert impl._merge_wrapped_lines(lines) == lines
+    styled = [(ColoredText(t), c) for t, c in lines]
+    assert impl._merge_wrapped_lines(styled) == styled
 
 
 def test_benchmark_metrics_preserve_jamo_counts_and_spatial_context():
@@ -405,3 +409,43 @@ def test_tidy_leaves_other_lines_alone(text):
     from clean_chat.modules.ocr.textfix import tidy
 
     assert tidy(text) == text
+
+
+def test_four_ink_colors_survive_ocr_boxes_wrapping_and_module_validation(frame, monkeypatch):
+    """상자 하나 안의 색 변화와 여러 상자·다음 줄의 색을 실제 모듈 경계까지 검증한다."""
+    from threading import Lock
+    from types import SimpleNamespace
+
+    np = pytest.importorskip("numpy")
+    from PIL import Image, ImageDraw
+
+    from clean_chat.core.modules import ModuleSet
+    from clean_chat.modules.ocr.rapid import RapidOcr
+
+    blue, white, red, orange = (70, 152, 255), (240, 240, 240), (255, 78, 78), (250, 163, 53)
+    image = Image.new("RGB", (128, 56), (30, 32, 35))
+    draw = ImageDraw.Draw(image)
+    draw.fontmode = "1"  # 지정한 RGB를 픽셀에 정확히 기록한다.
+    boxes, texts = [], []
+
+    def put(x, y, text, colors):
+        boxes.append([[x, y], [x + 8 * len(text), y], [x + 8 * len(text), y + 12], [x, y + 12]])
+        texts.append(text)
+        for i, (letter, color) in enumerate(zip(text, colors, strict=True)):
+            draw.text((x + i * 8, y), letter, fill=color)
+
+    put(4, 4, "ABC:", [blue, red, orange, white])
+    put(46, 4, "GO", [white, white])
+    put(4, 24, "NOW", [orange] * 3)
+    response = SimpleNamespace(boxes=boxes, txts=texts, scores=[0.99] * 3, elapse=0.01)
+    engine = RapidOcr.__new__(RapidOcr)
+    engine._lock = Lock()
+    engine._reader = lambda bgr: response
+    monkeypatch.setattr(impl, "_get_engine", lambda: engine)
+    frame.image = image
+    (line,) = ModuleSet().run("ocr", frame).lines
+    assert line.text == "ABC: GO NOW"
+    for i, expected in [(0, blue), (1, red), (2, orange), (3, white), (5, white), (8, orange)]:
+        rgb = line.colors[i]
+        actual = [rgb >> 16, rgb >> 8 & 255, rgb & 255]
+        assert np.allclose(actual, expected, atol=30), (line.text[i], actual, expected)
