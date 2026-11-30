@@ -422,7 +422,7 @@ def test_game_time_does_not_turn_notifications_into_chat(raw: str) -> None:
         "17:60 [팀] 밤하늘별 (코그모): 합류해요",
         "17:2 [팀] 밤하늘별 (코그모): 합류해요",
         "1234:02 [팀] 밤하늘별 (코그모): 합류해요",
-        "17:02[팀] 밤하늘별 (코그모): 합류해요",
+        "17:02밤하늘별 (코그모): 합류해요",
         "[17:02 밤하늘별 (코그모): 합류해요",
         "17:02:03 [팀] 밤하늘별 (코그모): 합류해요",
         "17:02",
@@ -692,3 +692,28 @@ def test_bracketed_game_time_stuck_to_the_nickname(raw: str) -> None:
     assert message is not None
     assert (message.speaker, message.champion, message.text) == ("물비늘", "쓰레쉬", "ㅎㅇ잘부탁해")
     assert message.game_time_sec == 12
+
+
+@pytest.mark.parametrize("prefix", ["00:38 [팀]", "00:38[팀]", "[00:38] [팀]"])
+@pytest.mark.parametrize("delimiter", [": ", " ", ""])
+def test_timed_channel_chat_accepts_missing_ocr_delimiters(prefix, delimiter):
+    raw = f"{prefix} 별빛라면 (가렌){delimiter}점멸 1:30  "
+    msg = run(request(raw)).message
+    assert msg is not None
+    assert (msg.speaker, msg.champion, msg.channel, msg.game_time_sec) == ("별빛라면", "가렌", Channel.TEAM, 38)
+    assert (msg.text, msg.raw) == ("점멸 1:30  ", raw)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "00:38[전체] 별빛라면 (가렌)님이 지원을 요청합니다",
+        "00:38 [팀] 별빛라면 (가렌) 님께서 적을 처치했습니다",
+        "00:38 [팀] 별빛라면 (가렌)",
+        "00:38 [팀] 별빛라면 점멸 30초",
+        "00:38 [팀 별빛라면 (가렌) 점멸 30초",
+        "00:38 별빛라면 (가렌) 점멸 30초",
+    ],
+)
+def test_missing_colon_needs_complete_header_and_chat_body(raw):
+    assert run(request(raw)).message is None

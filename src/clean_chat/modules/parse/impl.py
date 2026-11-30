@@ -10,9 +10,12 @@ import re
 from clean_chat.core.schemas import Channel, ChatMessage, ParseRequest, ParseResult, Source
 from clean_chat.modules.parse.normalization import normalize
 
-_CHANNEL = re.compile(r"^[\[(（［][ \t]*(팀|전체)[ \t]*[\])）］][ \t]*")
+_CHANNEL_TAG = r"[\[(（［][ \t]*(팀|전체)[ \t]*[\])）］]"
+_CHANNEL = re.compile(rf"^{_CHANNEL_TAG}[ \t]*")
 _HEADER_TEXT = r"[^:;：；()（）\[\]［］\r\n]+?"
 _SPEAKER = re.compile(rf"({_HEADER_TEXT})(?:[ \t]*[(（]({_HEADER_TEXT})[)）])?[ \t]*[:;：；][ \t]?([^\r\n]*)")
+# 시간과 채널이 확인된 줄에만 적용한다. 괄호 안 챔피언까지 있어야 구분자 누락으로 본다.
+_MISSING_COLON = re.compile(rf"({_HEADER_TEXT})[ \t]*[(（]({_HEADER_TEXT})[)）][ \t]*([^\r\n]*)")
 _AFK_WARNING = re.compile(r"자리\s?비움\s?경고")
 _AFK_TAIL = re.compile(r"\s*자리\s?비움\s?경고\s*:?\s*게임에")
 
@@ -25,7 +28,9 @@ _UI_CLOCK = re.compile(r"(?:게임 시간|남은 시간)[ \t]*[:;：；][ \t]*[0
 _NOTICE_LABEL = re.compile(r"^(?:알림|시스템)[ \t]*[:;：；][ \t]*")
 _GAME_CLOCK = r"[0-9]{1,3}:[0-5][0-9]"
 # 대괄호로 싼 시간은 닉네임에 붙어 있어도 된다 ("[00:12]물비늘(쓰레쉬): …", OCR 이 띄어쓰기를 빠뜨림)
-_GAME_TIME = re.compile(rf"^(?:(?P<clock>{_GAME_CLOCK})[ \t]+|(?P<bracket>\[{_GAME_CLOCK}\])[ \t]*)")
+_GAME_TIME = re.compile(
+    rf"^(?:(?P<clock>{_GAME_CLOCK})(?:[ \t]+|(?={_CHANNEL_TAG}))|(?P<bracket>\[{_GAME_CLOCK}\])[ \t]*)"
+)
 _TIME_LIKE = re.compile(r"^\[?[0-9]+[ \t]*[:;：；][0-9]")
 
 
@@ -67,7 +72,7 @@ def run(req: ParseRequest) -> ParseResult:
         channel, rest = _split_channel(rest)
         if channel is None and _is_system(rest):
             return ParseResult(line_id=line.id, message=None)
-        speaker, champion, body = _split_speaker(rest)
+        speaker, champion, body = _split_speaker(rest, timed_channel=game_time_sec is not None and channel is not None)
         if speaker is None or _AFK_WARNING.fullmatch(speaker.strip()):
             # "자리비움 경고: 게임에 적극적으로 …" 는 `이름: 내용` 꼴이지만 게임이 띄우는 안내다.
             return ParseResult(line_id=line.id, message=None)
@@ -134,9 +139,13 @@ def _split_channel(text: str) -> tuple[Channel | None, str]:
     return (Channel.TEAM if match[1] == "팀" else Channel.ALL), text.lstrip()[match.end() :]
 
 
-def _split_speaker(rest: str) -> tuple[str | None, str | None, str]:
+def _split_speaker(rest: str, *, timed_channel: bool) -> tuple[str | None, str | None, str]:
     """공백 있는 닉네임과 선택적 챔피언을 분리한다. 콜론·세미콜론과 전각 구분자를 허용한다."""
     match = _SPEAKER.fullmatch(rest)
+    if match is None and timed_channel:
+        match = _MISSING_COLON.fullmatch(rest)
+        if match and match[3].startswith(("님이", "님께서")):
+            return None, None, ""
     if match is None or not match[1].strip() or (match[2] is not None and not match[2].strip()):
         return None, None, ""
     return match[1].strip(), match[2].strip() if match[2] else None, match[3]
