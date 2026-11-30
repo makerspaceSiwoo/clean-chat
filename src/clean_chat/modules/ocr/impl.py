@@ -11,6 +11,7 @@ import re
 from functools import cache
 from uuid import uuid4
 
+from clean_chat.core.chat_colors import ColoredText
 from clean_chat.core.schemas import Frame, OcrResult, RawLine, Source
 
 _LOGGER = logging.getLogger(__name__)
@@ -74,18 +75,19 @@ def _get_engine() -> object:
     return RapidOcr()
 
 
-def _read_lines(image: object) -> list[tuple[str, float | None]]:
+def _read_lines(image: object) -> list[tuple[ColoredText, float | None]]:
     """채팅 이미지 전체를 단 한 번 인식한다. 재시도나 반복 자모 보조 분석은 하지 않는다."""
-    return _get_engine().read(image)
+    return _get_engine().read_colored(image)
 
 
-def _merge_wrapped_lines(lines: list[tuple[str, float | None]]) -> list[tuple[str, float | None]]:
+def _merge_wrapped_lines(lines: list[tuple[ColoredText, float | None]]) -> list[tuple[ColoredText, float | None]]:
     """긴 채팅이 두 줄로 꺾여 보이면 한 줄로 합친다. 예) "[팀] 불꽃남자 (징크스): 야 정글" + "ㅂㅅ아 용 먼저 치라고"."""
     # 좌표 없는 텍스트만으로는 완전한 판별이 어렵다. 화자가 있는 채팅 뒤에서만 합친다.
-    merged: list[tuple[str, float | None]] = []
+    merged: list[tuple[ColoredText, float | None]] = []
     in_chat = False
-    for text, confidence in lines:
-        text = text.strip()
+    for part, confidence in lines:
+        text = part.text.strip()
+        part = part.restyle(text)
         if not text:
             continue
         starts_message = bool(_MESSAGE_START.match(text))
@@ -98,25 +100,29 @@ def _merge_wrapped_lines(lines: list[tuple[str, float | None]]) -> list[tuple[st
                 if previous_confidence is not None and confidence is not None
                 else None
             )
-            merged[-1] = (f"{previous} {text}", combined)
+            merged[-1] = (ColoredText.join([previous, part]), combined)
         else:
-            merged.append((text, confidence))
+            merged.append((part, confidence))
             in_chat = starts_message and (":" in text or "：" in text) and not system
     return merged
 
 
-def _to_raw_lines(frame: Frame, lines: list[tuple[str, float | None]]) -> list[RawLine]:
+def _to_raw_lines(frame: Frame, lines: list[tuple[ColoredText, float | None]]) -> list[RawLine]:
     """(텍스트, 신뢰도) → RawLine(id, ts=frame.ts, text, source=ocr, ocr_confidence). id 는 앱 실행 중 유일하게."""
     from .alphabet import restrict
     from .textfix import tidy
 
-    return [
-        RawLine(
-            id=f"ocr-{uuid4().hex}",
-            ts=frame.ts,
-            text=tidy(restrict(text)),
-            source=Source.OCR,
-            ocr_confidence=confidence,
+    result = []
+    for part, confidence in lines:
+        clean = part.restyle(tidy(restrict(part.text)))
+        result.append(
+            RawLine(
+                id=f"ocr-{uuid4().hex}",
+                ts=frame.ts,
+                text=clean.text,
+                colors=clean.colors,
+                source=Source.OCR,
+                ocr_confidence=confidence,
+            )
         )
-        for text, confidence in lines
-    ]
+    return result

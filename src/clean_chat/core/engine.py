@@ -16,10 +16,11 @@ import traceback
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 
+from clean_chat.core.chat_colors import ColoredText
 from clean_chat.core.game import GameStateMachine, MemorySessionRepository, PostGameBatch, SessionRepository
 from clean_chat.core.grabber import ScreenGrabber
 from clean_chat.core.modules import ModuleNotImplemented
-from clean_chat.core.pipeline import Pipelines, overlay_chat_text
+from clean_chat.core.pipeline import Pipelines, overlay_chat_line
 from clean_chat.core.policy import decide_incoming
 from clean_chat.core.schemas import (
     Analysis,
@@ -53,7 +54,7 @@ class Engine:
         self.repository = repository or MemorySessionRepository()
         self.machine = GameStateMachine()
         self.batch = PostGameBatch(pipelines.modules)
-        self._row_listeners: list[Callable[[int, int, str], None]] = []
+        self._row_listeners: list[Callable[[int, int, ColoredText], None]] = []
         self._incident_listeners: list[IncidentListener] = []
         self._phase_listeners: list[PhaseListener] = []
         self._result_listeners: list[ResultListener] = []
@@ -71,9 +72,12 @@ class Engine:
         self._incident_listeners.append(fn)
 
     def on_row(self, fn: Callable[[int, int, str], None]) -> None:
+        self.on_styled_row(lambda generation, order, line: fn(generation, order, line.text))
+
+    def on_styled_row(self, fn: Callable[[int, int, ColoredText], None]) -> None:
         self._row_listeners.append(fn)
 
-    def _row(self, frame: Frame, order: int, text: str) -> None:
+    def _row(self, frame: Frame, order: int, text: ColoredText) -> None:
         for fn in self._row_listeners:
             fn(int(frame.id.partition("-")[0]), order, text)
 
@@ -266,7 +270,7 @@ class Engine:
             decision = decide_incoming(msg, analysis, rw)
             self._emit_incident(Incident(msg=msg, analysis=analysis, decision=decision, rewrite=rw))
             if decision.display_text:
-                self._row(frame, index, overlay_chat_text(msg, decision.display_text))
+                self._row(frame, index, overlay_chat_line(msg, decision.display_text))
 
         # 순화 하나가 오래 걸려도 다음 OCR·분석과 일반 콜 표시는 계속한다.
         with ThreadPoolExecutor(max_workers=1, thread_name_prefix="chat-rewrite") as worker:
@@ -291,7 +295,7 @@ class Engine:
                         if not notice:
                             incoming.dedup.retry(line)  # 채팅도 시스템 문구도 아님 → 다르게 읽히면 다시 본다
                         elif source.current(frame):
-                            self._row(frame, order, notice)
+                            self._row(frame, order, ColoredText(line.text, line.colors).restyle(notice))
                         continue
                     if self.pipelines.sent_log.is_echo(msg):
                         continue

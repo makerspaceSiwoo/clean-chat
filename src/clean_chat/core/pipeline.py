@@ -19,6 +19,7 @@ import uuid
 from collections import deque
 from difflib import SequenceMatcher
 
+from clean_chat.core.chat_colors import ColoredText
 from clean_chat.core.config import settings
 from clean_chat.core.modules import ModuleSet
 from clean_chat.core.policy import decide_incoming, decide_outgoing
@@ -45,7 +46,27 @@ from clean_chat.core.schemas import (
 def overlay_chat_text(message: ChatMessage, text: str) -> str:
     """화자 표시에만 Riot 태그를 숨기고, 본문과 세션에 저장할 화자 ID는 보존한다."""
     channel = {Channel.TEAM: "[팀] ", Channel.ALL: "[전체] "}.get(message.channel, "")
-    return f"{channel}{message.speaker.partition('#')[0]}: {text}"
+    seconds = message.game_time_sec
+    stamp = f"[{seconds // 60:02}:{seconds % 60:02}] " if seconds is not None else ""
+    champion = f" ({message.champion})" if message.champion else ""
+    return f"{stamp}{channel}{message.speaker.partition('#')[0]}{champion}: {text}"
+
+
+def overlay_chat_line(message: ChatMessage, display: str) -> ColoredText:
+    header = overlay_chat_text(message, "")
+    # 채팅 본문을 따로 맞춰야 순화된 문장에 화자의 색이 번지지 않는다.
+    colors = message.overlay_colors
+    start = message.raw.rfind(message.text)
+    if start < 0 or len(colors) != len(message.raw):
+        return ColoredText(header + display)
+    end = start + len(message.text)
+    return ColoredText.join(
+        [
+            ColoredText(message.raw[:start], colors[:start]).restyle(header),
+            ColoredText(message.text, colors[start:end]).restyle(display),
+        ],
+        separator="",
+    )
 
 
 class SentLog:
@@ -342,6 +363,7 @@ class IncomingPipeline:
         if result.message is not None:
             self.speakers.remember(result.message)
             result.message = self.speakers.resolve(result.message)
+            result.message.overlay_colors = line.colors
         return result
 
     def _repaired(self, line: RawLine) -> ParseResult | None:

@@ -9,6 +9,7 @@ from PySide6.QtCore import QLockFile, QObject, QSettings, Slot
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QDialog
 
+from clean_chat.core.chat_colors import ColoredText
 from clean_chat.core.config import (
     DEFAULT_NAME,
     clean_name,
@@ -178,8 +179,8 @@ class App(QObject):
             self.client.btn_lock.setEnabled(False)
         self.client.show_engine_error(text)
 
-    @Slot(int, int, str)
-    def show_row(self, generation: int, order: int, text: str) -> None:
+    @Slot(int, int, object)
+    def show_row(self, generation: int, order: int, text: ColoredText) -> None:
         if self.armed and self.sampler.source.generation == generation:
             self.overlay.append_row(order, text)
 

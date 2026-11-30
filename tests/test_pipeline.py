@@ -379,11 +379,13 @@ def test_roster_corrects_ocr_speaker_and_preserves_raw_and_channel():
     line = _raw(1, "[전체] 달빛고양잉 (제드): 미드 #1")
     msg = incoming.parse(line).message
     assert msg.speaker == "달빛고양이#KR1" and msg.raw == line.text
-    assert overlay_chat_text(msg, msg.text) == "[전체] 달빛고양이: 미드 #1"
+    assert overlay_chat_text(msg, msg.text) == "[전체] 달빛고양이 (제드): 미드 #1"
     pipes.set_players([Player(name="달빛고양이#KR1", champion="제드"), Player(name="달빛고양이#KR2", champion="제드")])
     assert incoming.parse(line).message.speaker == "달빛고양잉"
     tagged = incoming.parse(_raw(2, "[팀] 달빛고양이#KR2 (제드): 합류")).message
-    assert tagged.speaker == "달빛고양이#KR2" and overlay_chat_text(tagged, tagged.text) == "[팀] 달빛고양이: 합류"
+    assert (
+        tagged.speaker == "달빛고양이#KR2" and overlay_chat_text(tagged, tagged.text) == "[팀] 달빛고양이 (제드): 합류"
+    )
 
 
 def test_visible_tags_are_preserved_only_on_matching_ocr_names():

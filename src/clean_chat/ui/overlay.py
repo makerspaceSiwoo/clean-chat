@@ -6,8 +6,10 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QListWidget, QListWidgetItem, QVBoxLayout, QWidget
 
-from clean_chat.core.pipeline import overlay_chat_text
+from clean_chat.core.chat_colors import ColoredText
+from clean_chat.core.pipeline import overlay_chat_line
 from clean_chat.core.schemas import Action, Incident, Level, Region
+from clean_chat.ui.chat_delegate import COLORS_ROLE, ChatDelegate
 
 
 class OverlayWindow(QWidget):
@@ -33,6 +35,9 @@ class OverlayWindow(QWidget):
         self.handle.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.chat = QListWidget()
         self.chat.setWordWrap(True)
+        self.chat.setItemDelegate(ChatDelegate(self.chat))
+        self.chat.setResizeMode(QListWidget.Adjust)
+        self.chat.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.chat.setFocusPolicy(Qt.NoFocus)
         self.notice = QLabel()
         self.input = QLineEdit(placeholderText="채팅 입력 → 필터 후 복사")
@@ -95,12 +100,13 @@ class OverlayWindow(QWidget):
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         self.drag = None
 
-    def append_row(self, order: int, text: str) -> None:
+    def append_row(self, order: int, text: ColoredText) -> None:
         # 늦게 도착한 순화 결과도 원래 콜 순서에 끼워 넣는다.
         index = self.chat.count()
         while index and self.chat.item(index - 1).data(Qt.UserRole) > order:
             index -= 1
-        item = QListWidgetItem(text)
+        item = QListWidgetItem(text.text)
+        item.setData(COLORS_ROLE, text.colors)
         item.setData(Qt.UserRole, order)
         self.chat.insertItem(index, item)
         if self.chat.count() > 100:
@@ -109,7 +115,7 @@ class OverlayWindow(QWidget):
 
     def show_incident(self, inc: Incident) -> None:
         if inc.decision.display_text:
-            self.append_row(0, overlay_chat_text(inc.msg, inc.decision.display_text))
+            self.append_row(0, overlay_chat_line(inc.msg, inc.decision.display_text))
 
     def submit_input(self) -> None:
         text = self.input.text().strip()
