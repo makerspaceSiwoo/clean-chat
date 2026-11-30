@@ -168,6 +168,174 @@ def squash(text: str) -> str:
     return STRETCH.sub("", text)
 
 
+# ── 우회 표기 풀기 (2026-11-30) ──────────────────────────────
+# 한글 대신 숫자·영문자를 쓰거나, 모음·글자를 늘여 써서 욕설이 아닌 것처럼 보이게 한 말을 사전 낱말로 되돌린다.
+#   영타      "tlqkf", "qudtls", "rotoRl"       → 시발, 병신, 개새끼 (두벌식 자판 그대로 친 것)
+#   닮은 글자  "7ㅐ새77ㅣ야", "7H새77I야"          → 개새끼야 (7 = ㄱ, 77 = ㄲ, H = ㅐ, 1·l·I = ㅣ)
+#   끼운 글자  "ㅅ1ㅂ", "ㅂ1111신", "병5신", "시@발" → ㅅㅂ, 병신, 병신, 시발 (글자 사이 숫자·기호)
+#   늘인 모음  "개ㅐㅐㅐ새끼", "개새ㅐㅐ끼"          → 개새끼 (모음 자모)
+#   늘인 소리  "뷰우우우웅신", "시이이발", "벼어엉신" → 븅신, 시발, 병신 (같은 모음의 ㅇ 음절을 이어 씀)
+#   섞은 초성  "ㅂ신", "ㅅ발", "개ㅅ끼"              → 병신, 시발, 개새끼 (한 글자 이상은 온전한 음절일 때)
+# 낱말(띄어쓰기 단위)마다 풀어 보고, 사전 낱말이 드러날 때만 바꾼다 → 욕설이 없는 낱말("17분", "gg")은 그대로 둔다.
+JUNGSEONG = "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ"
+JONGSEONG = ("", *"ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ")
+_VOWEL_PAIRS = {
+    "ㅗㅏ": "ㅘ", "ㅗㅐ": "ㅙ", "ㅗㅣ": "ㅚ", "ㅜㅓ": "ㅝ", "ㅜㅔ": "ㅞ", "ㅜㅣ": "ㅟ", "ㅡㅣ": "ㅢ",
+}  # fmt: skip
+_FINAL_PAIRS = {
+    "ㄱㅅ": "ㄳ", "ㄴㅈ": "ㄵ", "ㄴㅎ": "ㄶ", "ㄹㄱ": "ㄺ", "ㄹㅁ": "ㄻ", "ㄹㅂ": "ㄼ", "ㄹㅅ": "ㄽ", "ㄹㅌ": "ㄾ",
+    "ㄹㅍ": "ㄿ", "ㄹㅎ": "ㅀ", "ㅂㅅ": "ㅄ",
+}  # fmt: skip
+# 두벌식 자판: 영문 글자 → 한글 자모 (대문자는 Shift 로 치는 쌍자음·ㅒ·ㅖ, 나머지 대문자는 소문자와 같다)
+_KEYBOARD = dict(zip("qwertyuiopasdfghjklzxcvbnm", "ㅂㅈㄷㄱㅅㅛㅕㅑㅐㅔㅁㄴㅇㄹㅎㅗㅓㅏㅣㅋㅌㅊㅍㅠㅜㅡ", strict=True))
+_KEYBOARD |= {"Q": "ㅃ", "W": "ㅉ", "E": "ㄸ", "R": "ㄲ", "T": "ㅆ", "O": "ㅒ", "P": "ㅖ"}
+_LATIN_RUN = re.compile(r"[A-Za-z]{2,}")
+# 자음처럼 보이는 숫자·글자 (모음 자모나 ㅣ·ㅐ 처럼 보이는 글자 바로 앞에 있을 때만)
+_LOOKALIKE_CONSONANT = {"77": "ㄲ", "7": "ㄱ", "L": "ㄴ", "2": "ㄹ", "己": "ㄹ", "口": "ㅁ", "人": "ㅅ", "^": "ㅅ"}
+_LOOKALIKE_C = re.compile(
+    "(" + "|".join(map(re.escape, _LOOKALIKE_CONSONANT)) + rf")(?=[ㅏ-ㅣH]|[{re.escape(LIKE_I)}])"
+)
+_LOOKALIKE_AE = re.compile(r"(?<=[ㄱ-ㅎ])H")  # 7H → ㄱㅐ
+_CONSONANT_I_RUN = re.compile(rf"(?<=[ㄱ-ㅎ])[{re.escape(LIKE_I)}]+")  # ㄲI, ㅈ1111 → ㄲㅣ, ㅈㅣ
+# 글자 사이에 끼운 숫자·기호·ㅣ 비슷한 글자 (띄어쓰기는 건드리지 않는다)
+_GAP = re.compile(r"(?<=[가-힣ㄱ-ㅎ])(?:[^\sA-Za-z가-힣ㄱ-ㅣ]|[iIl])+(?=[가-힣ㄱ-ㅎ])")
+_JAMO_RUN = re.compile(r"[ㄱ-ㅣ]{2,}")
+# 늘인 소리에서 앞 음절의 모음 → 뒤에 이어 쓰는 ㅇ 음절의 모음 (뷰 → 우, 벼 → 어, 개 → 애)
+_DRAWL_VOWEL = {"ㅑ": "ㅏ", "ㅒ": "ㅐ", "ㅕ": "ㅓ", "ㅖ": "ㅔ", "ㅘ": "ㅏ", "ㅙ": "ㅐ", "ㅚ": "ㅔ", "ㅛ": "ㅗ", "ㅝ": "ㅓ", "ㅞ": "ㅔ", "ㅟ": "ㅣ", "ㅠ": "ㅜ", "ㅢ": "ㅣ"}  # fmt: skip
+_SAME_SOUND = {"ㅐ": "ㅔ", "ㅔ": "ㅐ"}
+
+
+def _syllable(cho: str, jung: str, jong: str = "") -> str:
+    return chr(0xAC00 + (CHOSEONG.index(cho) * 21 + JUNGSEONG.index(jung)) * 28 + JONGSEONG.index(jong))
+
+
+def _parts(ch: str) -> tuple[str, str, str] | None:
+    """완성 음절 → (초성, 중성, 종성). 음절이 아니면 None."""
+    code = ord(ch) - 0xAC00
+    if not 0 <= code < 11172:
+        return None
+    return CHOSEONG[code // 588], JUNGSEONG[code // 28 % 21], JONGSEONG[code % 28]
+
+
+def compose(jamo: str) -> str:
+    """자모 나열을 음절로 모은다 (두벌식 입력과 같은 방식). 모을 수 없는 자모는 그대로 둔다.
+
+    예) "ㄱㅐㅅㅐㄲㅣ" → "개새끼", "ㅂㅕㅇㅅㅣㄴ" → "병신", "ㅋㅋ" → "ㅋㅋ"
+    """
+    out: list[str] = []
+    i, n = 0, len(jamo)
+    while i < n:
+        cho = jamo[i]
+        if cho not in CHOSEONG or i + 1 >= n or jamo[i + 1] not in JUNGSEONG:
+            out.append(cho)
+            i += 1
+            continue
+        jung, i = jamo[i + 1], i + 2
+        if i < n and (pair := _VOWEL_PAIRS.get(jung + jamo[i])):
+            jung, i = pair, i + 1
+        jong = ""
+        # 받침: 다음 자모가 모음이면 그 자음은 다음 음절의 초성이다
+        if i < n and jamo[i] in JONGSEONG and not (i + 1 < n and jamo[i + 1] in JUNGSEONG):
+            jong, i = jamo[i], i + 1
+            if i < n and (pair := _FINAL_PAIRS.get(jong + jamo[i])) and not (i + 1 < n and jamo[i + 1] in JUNGSEONG):
+                jong, i = pair, i + 1
+        out.append(_syllable(cho, jung, jong))
+    return "".join(out)
+
+
+def _from_keyboard(run: str) -> str:
+    return compose("".join(_KEYBOARD.get(ch, _KEYBOARD.get(ch.lower(), ch)) for ch in run))
+
+
+def _latin(text: str) -> str:
+    """영타로 친 욕설만 한글로 바꾼다 ("tlqkf" → "시발"). 사전 낱말이 되지 않는 영문("gg", "ok")은 그대로."""
+
+    def swap(match: re.Match[str]) -> str:
+        for run in dict.fromkeys((match[0], match[0].lower())):
+            if _has_word(hangul := _from_keyboard(run)):
+                return hangul
+        return match[0]
+
+    return _LATIN_RUN.sub(swap, text)
+
+
+def _drawl(text: str) -> str:
+    """늘인 소리를 줄인다: 음절 뒤에 같은 모음의 ㅇ 음절이 이어지면 지우고, 마지막 ㅇ 음절의 받침은 앞 음절로 옮긴다.
+
+    예) "뷰우우우웅신" → "븅신", "시이이발" → "시발", "벼어엉신" → "병신", "개애애새끼" → "개새끼"
+    """
+    out: list[str] = []
+    i = 0
+    while i < len(text):
+        out.append(text[i])
+        head = _parts(text[i])
+        i += 1
+        if head is None or head[2]:
+            continue
+        tail = _DRAWL_VOWEL.get(head[1], head[1])
+        fillers = {tail, _SAME_SOUND.get(tail, tail), "ㅡ"}
+        while i < len(text) and (nxt := _parts(text[i])) and nxt[0] == "ㅇ" and nxt[1] in fillers:
+            i += 1
+            if nxt[2]:  # "웅" 으로 끝남 → 뷰 + ㅇ = 븅
+                out[-1] = _syllable(head[0], head[1], nxt[2])
+                break
+    return "".join(out)
+
+
+def _reveal(token: str, merge_i: bool) -> str:
+    text = _latin(token)
+    text = _LOOKALIKE_C.sub(lambda m: _LOOKALIKE_CONSONANT[m[1]], text)
+    text = _LOOKALIKE_AE.sub("ㅐ", text)
+    if merge_i:  # "ㅈ1111랄" 의 1111 을 ㅣ 로 읽는다 (ㅈㅣ랄 → 지랄). 아니면 끼운 글자로 보고 지운다 (ㅂ1111신 → ㅂ신)
+        text = _CONSONANT_I_RUN.sub("ㅣ", text)
+    text = _GAP.sub("", text)
+    text = _JAMO_RUN.sub(lambda m: compose(m[0]), text)
+    text = STRETCH.sub("", text)
+    return _initials(_drawl(text))
+
+
+def deobfuscate(text: str) -> str:
+    """우회 표기를 사전 낱말로 되돌린 문장 (위 "우회 표기 풀기"). 사전 낱말이 드러나는 낱말만 바꾸고 띄어쓰기는 그대로 둔다.
+
+    예) "7ㅐ새77ㅣ야 뷰우우우웅신아" → "개새끼야 븅신아", "ㅅ1ㅂ ㅅ11ㅂ" → "ㅅㅂ ㅅㅂ", "17분 gg" → "17분 gg"
+    """
+
+    def one(match: re.Match[str]) -> str:
+        token = match[0]
+        for merge_i in (True, False):
+            if _has_word(revealed := _reveal(token, merge_i)):
+                return revealed
+        return token
+
+    return re.sub(r"\S+", one, text)
+
+
+def _has_word(text: str) -> bool:
+    return any(w in text for w in _WORDS)
+
+
+def _initial_pattern(word: str) -> str:
+    """낱말의 각 음절을 음절 그대로 또는 초성 하나로 쓴 꼴. 예) "병신" → (?:병|ㅂ)(?:신|ㅅ)"""
+    return "".join(f"(?:{re.escape(ch)}|{p[0]})" if (p := _parts(ch)) else re.escape(ch) for ch in word)
+
+
+def _initials(text: str) -> str:
+    """음절 일부를 초성으로 쓴 욕설("ㅂ신", "개ㅅ끼")을 낱말로 되돌린다. 모두 초성인 꼴은 사전에 있는 것만 받는다."""
+
+    def back(match: re.Match[str]) -> str:
+        found = match[0]
+        if all("ㄱ" <= ch <= "ㅎ" for ch in found):  # "ㅅㅂ" 은 사전에 있는 그대로, "ㅂㅈ" 같은 꼴은 바꾸지 않는다
+            return found
+        return _WORD_OF[match.lastgroup or ""]
+
+    return _INITIALS.sub(back, text)
+
+
+_WORDS: tuple[str, ...] = ()  # 아래 사전이 모두 정의된 뒤 채운다 (_build_words)
+_WORD_OF: dict[str, str] = {}
+_INITIALS = re.compile(r"(?!)")
+
+
 # ── 유형 패턴 (가리지 않음) ───────────────────────────────────
 BLAME = re.compile(
     r"못\s?하|못함|못해|트롤|왜\s*안|왜\s*못|뭐\s?하(냐|는|니|노)|뭐함|던지|던짐|탓|노답|답\s?없|발컨"
@@ -226,10 +394,11 @@ SECOND_PERSON = re.compile(
 # 이름 없이도 상대에게 하는 말: 욕으로 부르는 말("멍청아", "개새끼야", "병신년아")과 그만두라는 명령("접어라").
 # 문장에 이름이 없어도 사람을 향한 말이므로 SECOND_PERSON 처럼 다룬다 (등급은 L2 이상, target 은 비운다).
 ADDRESSED = re.compile(
-    r"(병신|새끼|멍청이?|찐따|등신|호로|미친놈|미친년|놈|년)(아|야)(\s|[!?.~ㅋㅎ]|$)"
+    r"(병신|븅신|붕신|병쉰|새끼|멍청이?|찐따|등신|호로|미친놈|미친년|놈|년)(아|야)(\s|[!?.~ㅋㅎ]|$)"
     r"|(^|\s)(접어라|나가라|탈주해라?)(\s|[!?.~ㅋㅎ]|$)"  # "꺼져"·"닥쳐"는 욕설 사전에 있고 judge 가 흐름으로 쌓는다
     r"|(^|\s)(상체|하체)(는|가|도|야|들|들아)?(\s|[!?.~ㅋㅎ]|$)"  # 여러 포지션을 묶어 부르는 말 (상체 = 탑·정글·미드)
     r"|개\s?못"  # "개못하쥬" — 이름이 없어도 남을 깎아내리는 말
+    r"|\*+(아|야)(\s|[!?.~ㅋㅎ]|$)"  # 게임이 가린 욕으로 부르는 말 ("******아")
 )
 # 자기 이야기임을 알려 주는 말. 있으면 ADDRESSED 를 적용하지 않는다 ("내가 개못하네").
 SELF_TALK = re.compile(r"(^|\s)(내가|나는|난|나도|제가|저는|저도|내\s?실수|내\s?잘못)(\s|$)")
@@ -292,3 +461,22 @@ ACTION_VERBS = re.compile(
     r"|가|가라|가자|가줘|빼|빼라|빼자|들어가|들어와|따라와|붙어|사려|기다려"
     r"|막아|지켜|먹어|먹자|쳐|치자|치라고|잡아|잡자|잡으라고|잡아라|박아|써|쓰라고|눌러|찍어)[요라고~!?.]*$"
 )
+
+# ── 게임이 가린 말 ───────────────────────────────────────────
+# 롤은 금칙어를 * 로 바꿔 보여 준다 ("******아"). 채팅에 * 가 있으면 무슨 말이었든 욕설로 본다.
+MASKED = re.compile(r"\*+")
+
+
+def _build_words() -> None:
+    """우회 표기 풀기에 쓰는 사전 낱말과 초성 섞인 꼴 정규식을 만든다 (가릴 낱말 전부, 긴 것부터)."""
+    global _WORDS, _WORD_OF, _INITIALS
+    # 긴 것부터, 같은 길이면 사전에 먼저 적은 원형부터 ("ㅂ신" → 붕신이 아니라 병신)
+    order = list(dict.fromkeys((*PROFANITY, *FAMILY_INSULT, *SEXUAL)))
+    _WORDS = tuple(sorted(order, key=lambda w: (-len(w), order.index(w))))
+    # 한 글자 낱말("좆")과 포지션을 얕잡아 부르는 말("도구")은 초성 섞인 꼴로 찾지 않는다 (일상 낱말과 겹친다)
+    full = [w for w in _WORDS if len(w) >= 2 and w not in POSITION_SLURS and all(_parts(ch) for ch in w)]
+    _WORD_OF = {f"w{i}": w for i, w in enumerate(full)}
+    _INITIALS = re.compile("|".join(f"(?P<{key}>{_initial_pattern(w)})" for key, w in _WORD_OF.items()))
+
+
+_build_words()

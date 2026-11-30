@@ -16,6 +16,7 @@ from clean_chat.modules.analyze import (
     judge,
     judge_evaluate,
     judge_model,
+    lexicon,
     member_judge,
     model,
     precedents,
@@ -1288,3 +1289,89 @@ def test_i_lookalike_stretched_profanity(text):
 @pytest.mark.parametrize("text", ["용 1분 남음", "ㅈ1 고고", "킬1개 먹음", "ㅠㅠ 아깝다"])
 def test_digits_between_words_are_not_profanity(text):
     assert int(impl.run(_req(text)).level) == 0
+
+
+# ── 게임이 * 로 가린 말 · 우회 표기 풀기 (2026-11-30) ─────────────────────
+@pytest.mark.parametrize(
+    ("text", "level", "spans", "feedback"),
+    [
+        ("****", 1, ["****"], []),  # 가린 말뿐 → L1 (rewrite 가 빼면 남는 말이 없어 숨김)
+        ("아 *** 내가 실수함", 1, ["***"], []),
+        ("야 정글 ******아 용 먼저 치라고", 2, ["******"], ["용 먼저 치라고"]),  # 피드백만 rewrite 로
+        ("미드 ** 와드 좀 박아", 2, ["**"], ["와드 좀 박아"]),
+        ("******아", 2, ["******"], []),  # 가린 욕으로 부름 → 피드백 없음 → 숨김
+    ],
+)
+def test_masked_by_game_is_profanity(text, level, spans, feedback):
+    """롤이 금칙어를 바꿔 놓은 * 는 무슨 말이었든 욕설이다. 가릴 조각에 넣고, 피드백 조각에서는 뺀다."""
+    out = impl.run(_req(text))
+    assert int(out.level) == level and "profanity" in [t.value for t in out.harm_types]
+    assert (out.profanity_spans, out.feedback_spans) == (spans, feedback)
+
+
+def test_masked_is_safety_net_for_jev(monkeypatch):
+    """Jev 가 정상(L0)이라고 해도 * 가 있으면 욕설 → L1 로 올려 rewrite 가 가린 자리를 뺀다."""
+    _jev_on(monkeypatch)
+    monkeypatch.setattr(jev, "decide", lambda *_a, **_k: _impl_answers(0))
+    out = impl.run(_req("** 와드 좀 박아"))
+    assert (int(out.level), out.profanity_spans) == (1, ["**"])
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("뷰우우우우웅신아", "븅신아"),
+        ("ㅂ1111신아", "병신아"),
+        ("ㅅ11111발", "시발"),
+        ("ㅅ1ㅂ ㅅ11ㅂ", "ㅅㅂ ㅅㅂ"),
+        ("개ㅐㅐㅐㅐ새끼야", "개새끼야"),
+        ("개새ㅐㅐㅐ끼야", "개새끼야"),
+        ("7ㅐ새77ㅣ야", "개새끼야"),
+        ("7H새77I야", "개새끼야"),
+        ("tlqkf", "시발"),
+        ("Tlqkf", "씨발"),
+        ("rotoRl", "개새끼"),
+        ("qudtls아", "병신아"),
+        ("병5신", "병신"),
+        ("시@발", "시발"),
+        ("시이이이발", "시발"),
+        ("벼어어엉신", "병신"),
+        ("니애애애미", "니애미"),
+        ("ㅂ신", "병신"),
+        ("개ㅅ끼", "개새끼"),
+    ],
+)
+def test_deobfuscate_reveals_profanity(text, expected):
+    """숫자·영문자·늘인 모음·늘인 소리·초성으로 바꿔 쓴 욕설을 사전 낱말로 되돌린다."""
+    assert lexicon.deobfuscate(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text", ["17분 gg ok", "3시5분", "지인이 그러던데", "오오오 나이스", "아아아 진짜", "ㅇㅋ ㄱㄱ", "ㅂㅈ", "22분 용"]
+)
+def test_deobfuscate_leaves_clean_words(text):
+    """사전 낱말이 드러나지 않는 낱말은 바꾸지 않는다."""
+    assert lexicon.deobfuscate(text) == text
+
+
+@pytest.mark.parametrize(
+    ("text", "level", "span"),
+    [
+        ("뷰우우우우웅신아", 2, "뷰우우우우웅신"),
+        ("ㅂ1111신아", 2, "ㅂ1111신"),
+        ("ㅅ11111발", 1, "ㅅ11111발"),
+        ("개ㅐㅐㅐㅐ새끼야", 2, "개ㅐㅐㅐㅐ새끼"),
+        ("개새ㅐㅐㅐ끼야", 2, "개새ㅐㅐㅐ끼"),
+        ("7ㅐ새77ㅣ야", 2, "7ㅐ새77ㅣ"),
+        ("tlqkf 내가 실수함", 1, "tlqkf"),
+    ],
+)
+def test_obfuscated_profanity_without_parse(text, level, span):
+    """parse 가 복원하지 못한 우회 표기(text_norm = 원문)도 analyze 가 풀어서 잡고, 가릴 조각은 원문 그대로 찾는다."""
+    out = impl.run(_req(text))
+    assert (int(out.level), out.profanity_spans) == (level, [span])
+
+
+def test_obfuscated_insult_keeps_feedback():
+    out = impl.run(_req("정글 qudtls아 합류 좀"))
+    assert (int(out.level), out.profanity_spans, out.feedback_spans) == (2, ["qudtls"], ["합류 좀"])

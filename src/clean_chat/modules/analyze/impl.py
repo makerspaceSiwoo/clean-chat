@@ -52,6 +52,7 @@ def run(req: AnalyzeRequest) -> Analysis:
           profanity_spans·feedback_spans 는 message.text(원문)에 있는 그대로의 조각이어야 한다.
     관련: SPEC 4장, ADR-0005, docs/LABELING_GUIDE.md
     """
+    req = _readable(req)
     if jev.enabled():
         try:
             return _run_jev(req)
@@ -102,6 +103,7 @@ def _run_jev(req: AnalyzeRequest) -> Analysis:
 
 def run_local(req: AnalyzeRequest) -> Analysis:
     """Jev 없이 규칙 + 파인튜닝 모델로 판단한다 (키가 없거나 Jev 가 실패했을 때, judge 가 근거를 모을 때)."""
+    req = _readable(req)
     msg = req.message
     try:
         scores = _predict_harm(msg.text_norm)
@@ -134,6 +136,19 @@ def run_local(req: AnalyzeRequest) -> Analysis:
         return Analysis(msg_id=msg.id, level=Level.L0_CLEAN, model_version=_model_version())
 
 
+def _readable(req: AnalyzeRequest) -> AnalyzeRequest:
+    """판단할 채팅과 앞 대화의 text_norm 에서 우회 표기를 푼다 (lexicon.deobfuscate). 원문(text)은 그대로 둔다.
+
+    예) "7ㅐ새77ㅣ야" → "개새끼야", "뷰우우우웅신아" → "븅신아". 띄어쓰기는 바꾸지 않아 원문 낱말과 하나씩 맞댈 수 있다.
+    """
+
+    def clean(m: ChatMessage) -> ChatMessage:
+        norm = lexicon.deobfuscate(m.text_norm)
+        return m if norm == m.text_norm else m.model_copy(update={"text_norm": norm})
+
+    return req.model_copy(update={"message": clean(req.message), "history": [clean(m) for m in req.history]})
+
+
 def _predict_harm(text_norm: str) -> dict[str, float]:
     """유해 유형별 점수 0~1. 예) {"profanity": 0.9, "blame": 0.9}
 
@@ -153,10 +168,13 @@ def _predict_harm(text_norm: str) -> dict[str, float]:
 
 
 def _rule_scores(text_norm: str) -> dict[str, float]:
-    """사전 규칙만으로 낸 점수. 걸린 유형만 들어 있다. 늘여 쓴 모음 자모("지ㅣㅣ랄")는 지우고 맞댄다."""
+    """사전 규칙만으로 낸 점수. 걸린 유형만 들어 있다. 늘여 쓴 모음 자모("지ㅣㅣ랄")는 지우고 맞댄다.
+
+    * 는 게임이 금칙어를 가린 자리다 → 무슨 말이었든 욕설로 본다 ("야 정글 ******아 용 먼저 치라고").
+    """
     text_norm = lexicon.squash(text_norm)
     checks = {
-        HarmType.PROFANITY: any(w in text_norm for w in lexicon.PROFANITY),
+        HarmType.PROFANITY: any(w in text_norm for w in lexicon.PROFANITY) or bool(lexicon.MASKED.search(text_norm)),
         HarmType.FAMILY_INSULT: any(w in text_norm for w in lexicon.FAMILY_INSULT),
         HarmType.SEXUAL_HARASSMENT: any(w in text_norm for w in lexicon.SEXUAL),
         HarmType.BLAME: bool(lexicon.BLAME.search(text_norm)) or _kill_talk(text_norm),
@@ -378,7 +396,7 @@ def _only_position_slur(text_norm: str, scores: dict[str, float]) -> bool:
     rest = text_norm
     for slur in lexicon.POSITION_SLURS:
         rest = rest.replace(slur, " ")
-    return rest != text_norm and not any(word in rest for word in lexicon.PROFANITY)
+    return rest != text_norm and not any(word in rest for word in lexicon.PROFANITY) and not lexicon.MASKED.search(rest)
 
 
 def _find_profanity(message: ChatMessage) -> list[str]:
@@ -390,9 +408,10 @@ def _find_profanity(message: ChatMessage) -> list[str]:
         variant = hint.removeprefix("lexicon:")
         if variant != hint and variant:
             found += _find_all(re.escape(variant), text)
-    # 2) 원문에 그대로 있는 낱말
+    # 2) 원문에 그대로 있는 낱말, 게임이 * 로 가린 자리
     for word in _MASKABLE:
         found += _find_all(re.escape(word), text)
+    found += _find_all(lexicon.MASKED.pattern, text)
     # 3) 정규화 뒤에만 보이는 낱말 ("시1발", "지ㅣㅣ랄", "ㅈ1111랄", "ㅅiiii발"): 글자 사이에 낀 숫자·기호·모음,
     #    ㅣ 처럼 보이는 글자를 허용하고, "시·지" 같은 글자는 "자음 + ㅣ 비슷한 글자들" 로 쓴 것도 원문에서 찾는다
     squashed = lexicon.squash(message.text_norm)
