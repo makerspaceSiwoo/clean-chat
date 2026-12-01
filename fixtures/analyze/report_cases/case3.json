@@ -1,0 +1,151 @@
+{
+  "case_id": "20251112-125820-3",
+  "session_id": "20251112-125820",
+  "complainant": {
+    "name": "나",
+    "champion": "쓰레쉬",
+    "team": "ORDER"
+  },
+  "accused": {
+    "name": "초코우유",
+    "champion": "리신",
+    "team": "ORDER"
+  },
+  "report": true,
+  "complaint": true,
+  "score": 4.35,
+  "score_toward_me": 4.35,
+  "harm_types": [
+    "profanity",
+    "blame",
+    "instigation"
+  ],
+  "reasons": [
+    "특정인을 향한 악성 채팅 9건",
+    "다른 사람의 악성 채팅에 동조 2건",
+    "여러 명이 같은 사람을 공격함 (대상: 나)",
+    "나를 향한 표현 11건 (누적 점수 4.35)",
+    "나를 향한 악성 채팅이 반복됨 (누적 4.35 ≥ 3.0) → 고소 후보"
+  ],
+  "chats": [
+    {
+      "msg_id": "M20",
+      "game_time": "06:30",
+      "ts": 1762920290.0,
+      "channel": "team",
+      "text": "서폿 병신이네 갱 다 망침",
+      "level": 2,
+      "harm_types": [
+        "profanity"
+      ],
+      "target": "나",
+      "toward_me": true
+    },
+    {
+      "msg_id": "M22",
+      "game_time": "07:05",
+      "ts": 1762920325.0,
+      "channel": "team",
+      "text": "서폿 진짜 ㅈ같이 하네",
+      "level": 2,
+      "harm_types": [
+        "profanity"
+      ],
+      "target": "나",
+      "toward_me": true
+    },
+    {
+      "msg_id": "M24",
+      "game_time": "07:35",
+      "ts": 1762920355.0,
+      "channel": "team",
+      "text": "서폿 니 때문에 짐 ㅅㅂ",
+      "level": 2,
+      "harm_types": [
+        "profanity",
+        "blame"
+      ],
+      "target": "나",
+      "toward_me": true
+    },
+    {
+      "msg_id": "M27",
+      "game_time": "08:35",
+      "ts": 1762920415.0,
+      "channel": "team",
+      "text": "서폿 개못함 진짜 ㅂㅅ",
+      "level": 2,
+      "harm_types": [
+        "profanity",
+        "blame"
+      ],
+      "target": "나",
+      "toward_me": true
+    },
+    {
+      "msg_id": "M36",
+      "game_time": "12:40",
+      "ts": 1762920660.0,
+      "channel": "team",
+      "text": "서폿 꺼져 그냥",
+      "level": 2,
+      "harm_types": [
+        "profanity"
+      ],
+      "target": "나",
+      "toward_me": true
+    },
+    {
+      "msg_id": "M44",
+      "game_time": "15:45",
+      "ts": 1762920845.0,
+      "channel": "team",
+      "text": "서폿 병신새끼",
+      "level": 2,
+      "harm_types": [
+        "profanity"
+      ],
+      "target": "나",
+      "toward_me": true
+    },
+    {
+      "msg_id": "M49",
+      "game_time": "18:12",
+      "ts": 1762920992.0,
+      "channel": "team",
+      "text": "다들 서폿 신고 박아",
+      "level": 2,
+      "harm_types": [
+        "instigation"
+      ],
+      "target": "나",
+      "toward_me": true
+    },
+    {
+      "msg_id": "M54",
+      "game_time": "19:25",
+      "ts": 1762921065.0,
+      "channel": "team",
+      "text": "서폿 개같이 하네",
+      "level": 2,
+      "harm_types": [
+        "profanity"
+      ],
+      "target": "나",
+      "toward_me": true
+    },
+    {
+      "msg_id": "M61",
+      "game_time": "23:40",
+      "ts": 1762921320.0,
+      "channel": "team",
+      "text": "ㅋㅋ 서폿 개못해",
+      "level": 2,
+      "harm_types": [
+        "blame"
+      ],
+      "target": "나",
+      "toward_me": true
+    }
+  ]
+}

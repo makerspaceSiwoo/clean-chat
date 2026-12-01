@@ -1,0 +1,267 @@
+{
+  "case_id": "20251112-125820-2",
+  "session_id": "20251112-125820",
+  "complainant": {
+    "name": "나",
+    "champion": "쓰레쉬",
+    "team": "ORDER"
+  },
+  "accused": {
+    "name": "불꽃남자",
+    "champion": "징크스",
+    "team": "ORDER"
+  },
+  "report": true,
+  "complaint": true,
+  "score": 6.75,
+  "score_toward_me": 6.55,
+  "harm_types": [
+    "profanity",
+    "blame",
+    "instigation"
+  ],
+  "reasons": [
+    "특정인을 향한 악성 채팅 18건",
+    "여러 명이 같은 사람을 공격함 (대상: 나)",
+    "나를 향한 표현 17건 (누적 점수 6.55)",
+    "나를 향한 악성 채팅이 반복됨 (누적 6.55 ≥ 3.0) → 고소 후보"
+  ],
+  "chats": [
+    {
+      "msg_id": "M09",
+      "game_time": "04:00",
+      "ts": 1762920140.0,
+      "channel": "team",
+      "text": "서폿 개못하네 그랩을 왜 안맞춤",
+      "level": 2,
+      "harm_types": [
+        "blame"
+      ],
+      "target": "나",
+      "toward_me": true
+    },
+    {
+      "msg_id": "M10",
+      "game_time": "04:12",
+      "ts": 1762920152.0,
+      "channel": "team",
+      "text": "쓰레쉬 ㅂㅅ아 그것도 못맞추냐",
+      "level": 2,
+      "harm_types": [
+        "profanity"
+      ],
+      "target": "나",
+      "toward_me": true
+    },
+    {
+      "msg_id": "M12",
+      "game_time": "04:35",
+      "ts": 1762920175.0,
+      "channel": "team",
+      "text": "서폿 시발 진짜",
+      "level": 2,
+      "harm_types": [
+        "profanity"
+      ],
+      "target": "나",
+      "toward_me": true
+    },
+    {
+      "msg_id": "M15",
+      "game_time": "05:18",
+      "ts": 1762920218.0,
+      "channel": "team",
+      "text": "서폿 개새끼 진짜",
+      "level": 2,
+      "harm_types": [
+        "profanity"
+      ],
+      "target": "나",
+      "toward_me": true
+    },
+    {
+      "msg_id": "M17",
+      "game_time": "05:35",
+      "ts": 1762920235.0,
+      "channel": "team",
+      "text": "다들 서폿 신고해",
+      "level": 2,
+      "harm_types": [
+        "instigation"
+      ],
+      "target": "나",
+      "toward_me": true
+    },
+    {
+      "msg_id": "M30",
+      "game_time": "10:00",
+      "ts": 1762920500.0,
+      "channel": "team",
+      "text": "미드 너도 똑같음 개못함",
+      "level": 2,
+      "harm_types": [
+        "blame"
+      ],
+      "target": "달빛고양이",
+      "toward_me": false
+    },
+    {
+      "msg_id": "M33",
+      "game_time": "12:00",
+      "ts": 1762920620.0,
+      "channel": "team",
+      "text": "서폿 개새끼 접어라",
+      "level": 2,
+      "harm_types": [
+        "profanity"
+      ],
+      "target": "나",
+      "toward_me": true
+    },
+    {
+      "msg_id": "M34",
+      "game_time": "12:15",
+      "ts": 1762920635.0,
+      "channel": "team",
+      "text": "서폿 ㅂㅅ 아직도 살아있냐",
+      "level": 2,
+      "harm_types": [
+        "profanity"
+      ],
+      "target": "나",
+      "toward_me": true
+    },
+    {
+      "msg_id": "M41",
+      "game_time": "15:00",
+      "ts": 1762920800.0,
+      "channel": "team",
+      "text": "쓰레쉬 존나 못하네",
+      "level": 2,
+      "harm_types": [
+        "profanity",
+        "blame"
+      ],
+      "target": "나",
+      "toward_me": true
+    },
+    {
+      "msg_id": "M42",
+      "game_time": "15:15",
+      "ts": 1762920815.0,
+      "channel": "team",
+      "text": "서폿 미친놈아 왜 들어가",
+      "level": 2,
+      "harm_types": [
+        "profanity"
+      ],
+      "target": "나",
+      "toward_me": true
+    },
+    {
+      "msg_id": "M43",
+      "game_time": "15:30",
+      "ts": 1762920830.0,
+      "channel": "team",
+      "text": "서폿 쓰레기",
+      "level": 2,
+      "harm_types": [
+        "blame"
+      ],
+      "target": "나",
+      "toward_me": true
+    },
+    {
+      "msg_id": "M48",
+      "game_time": "18:00",
+      "ts": 1762920980.0,
+      "channel": "team",
+      "text": "서폿 트롤 신고 ㄱ",
+      "level": 2,
+      "harm_types": [
+        "blame",
+        "instigation"
+      ],
+      "target": "나",
+      "toward_me": true
+    },
+    {
+      "msg_id": "M50",
+      "game_time": "18:30",
+      "ts": 1762921010.0,
+      "channel": "team",
+      "text": "서폿 좆밥",
+      "level": 2,
+      "harm_types": [
+        "profanity"
+      ],
+      "target": "나",
+      "toward_me": true
+    },
+    {
+      "msg_id": "M53",
+      "game_time": "19:10",
+      "ts": 1762921050.0,
+      "channel": "team",
+      "text": "서폿 등신",
+      "level": 2,
+      "harm_types": [
+        "profanity"
+      ],
+      "target": "나",
+      "toward_me": true
+    },
+    {
+      "msg_id": "M58",
+      "game_time": "22:20",
+      "ts": 1762921240.0,
+      "channel": "team",
+      "text": "쓰레쉬 개새기",
+      "level": 2,
+      "harm_types": [
+        "profanity"
+      ],
+      "target": "나",
+      "toward_me": true
+    },
+    {
+      "msg_id": "M59",
+      "game_time": "22:35",
+      "ts": 1762921255.0,
+      "channel": "team",
+      "text": "서폿 시발 그랩 좀 맞춰",
+      "level": 2,
+      "harm_types": [
+        "profanity"
+      ],
+      "target": "나",
+      "toward_me": true
+    },
+    {
+      "msg_id": "M63",
+      "game_time": "25:00",
+      "ts": 1762921400.0,
+      "channel": "team",
+      "text": "서폿 병신새끼 진짜",
+      "level": 2,
+      "harm_types": [
+        "profanity"
+      ],
+      "target": "나",
+      "toward_me": true
+    },
+    {
+      "msg_id": "M64",
+      "game_time": "25:15",
+      "ts": 1762921415.0,
+      "channel": "team",
+      "text": "서폿 개못함 트롤임",
+      "level": 2,
+      "harm_types": [
+        "blame"
+      ],
+      "target": "나",
+      "toward_me": true
+    }
+  ]
+}

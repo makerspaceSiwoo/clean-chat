@@ -1,0 +1,136 @@
+{
+  "case_id": "20251112-125820-1",
+  "session_id": "20251112-125820",
+  "complainant": {
+    "name": "나",
+    "champion": "쓰레쉬",
+    "team": "ORDER"
+  },
+  "accused": {
+    "name": "얼음땡",
+    "champion": "다리우스",
+    "team": "CHAOS"
+  },
+  "report": true,
+  "complaint": true,
+  "score": 10.14,
+  "score_toward_me": 10.14,
+  "harm_types": [
+    "family_insult",
+    "blame"
+  ],
+  "reasons": [
+    "특정인을 향한 악성 채팅 8건",
+    "여러 명이 같은 사람을 공격함 (대상: 나)",
+    "나를 향한 표현 8건 (누적 점수 10.14)",
+    "나를 향한 패드립·성희롱 등 고강도 표현 → 고소 후보"
+  ],
+  "chats": [
+    {
+      "msg_id": "M14",
+      "game_time": "05:10",
+      "ts": 1762920210.0,
+      "channel": "all",
+      "text": "서폿 니애미 ㅋㅋ",
+      "level": 3,
+      "harm_types": [
+        "family_insult"
+      ],
+      "target": "나",
+      "toward_me": true
+    },
+    {
+      "msg_id": "M21",
+      "game_time": "06:50",
+      "ts": 1762920310.0,
+      "channel": "all",
+      "text": "쓰레쉬 느금마 뭐하냐",
+      "level": 3,
+      "harm_types": [
+        "family_insult",
+        "blame"
+      ],
+      "target": "나",
+      "toward_me": true
+    },
+    {
+      "msg_id": "M28",
+      "game_time": "08:50",
+      "ts": 1762920430.0,
+      "channel": "all",
+      "text": "서폿 니애미 없지 ㅋㅋ",
+      "level": 3,
+      "harm_types": [
+        "family_insult"
+      ],
+      "target": "나",
+      "toward_me": true
+    },
+    {
+      "msg_id": "M38",
+      "game_time": "13:50",
+      "ts": 1762920730.0,
+      "channel": "all",
+      "text": "쓰레쉬 애미 없냐",
+      "level": 3,
+      "harm_types": [
+        "family_insult"
+      ],
+      "target": "나",
+      "toward_me": true
+    },
+    {
+      "msg_id": "M39",
+      "game_time": "14:05",
+      "ts": 1762920745.0,
+      "channel": "all",
+      "text": "서폿 느금마 ㅋㅋ",
+      "level": 3,
+      "harm_types": [
+        "family_insult"
+      ],
+      "target": "나",
+      "toward_me": true
+    },
+    {
+      "msg_id": "M51",
+      "game_time": "18:45",
+      "ts": 1762921025.0,
+      "channel": "all",
+      "text": "서폿 니엄마 ㅋㅋ",
+      "level": 3,
+      "harm_types": [
+        "family_insult"
+      ],
+      "target": "나",
+      "toward_me": true
+    },
+    {
+      "msg_id": "M60",
+      "game_time": "23:00",
+      "ts": 1762921280.0,
+      "channel": "all",
+      "text": "쓰레쉬 애미뒤짐",
+      "level": 3,
+      "harm_types": [
+        "family_insult"
+      ],
+      "target": "나",
+      "toward_me": true
+    },
+    {
+      "msg_id": "M67",
+      "game_time": "26:50",
+      "ts": 1762921510.0,
+      "channel": "all",
+      "text": "서폿 니애비 뭐하냐",
+      "level": 3,
+      "harm_types": [
+        "family_insult",
+        "blame"
+      ],
+      "target": "나",
+      "toward_me": true
+    }
+  ]
+}
