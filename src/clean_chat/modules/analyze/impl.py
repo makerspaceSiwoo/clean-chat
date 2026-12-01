@@ -59,7 +59,13 @@ def run(req: AnalyzeRequest) -> Analysis:
             attacked, interrupted = context
             # 공격 뒤에 아무도 끼어들지 않았으면 "너" 는 공격받던 사람이다. 누가 끼어들었으면("그만해") 문장으로 추정한 대상을 쓴다
             target = (target or attacked) if interrupted else (attacked or target)
-        implied = None if target else _implied_target(msg, req.players)
+        directed = None
+        if (gap := _gap(msg, history, req.players)) is not None or _report_jab(msg.text_norm):
+            # "정글 차이"·"신고함" 은 욕설 없이도 사람을 깎아내리는 말이다. 이름이 없으면("팀 차이", "신고함") 대상은 비운다
+            scores[HarmType.BLAME.value] = max(scores.get(HarmType.BLAME.value, 0.0), _RULE_SCORE)
+            target = (gap[0] if gap else None) or target
+            directed = (None, False)
+        implied = None if target else (_implied_target(msg, req.players) or directed)
         level, harm_types, target = _decide_level(scores, target, implied)
         if _only_position_slur(msg.text_norm, scores):
             # "숟가락아 와드 좀 박아" — 얕잡아 부른 낱말만 지우고 나머지는 보여 준다 (신고 대상은 아님)
@@ -388,6 +394,47 @@ def _extract_feedback(message: ChatMessage, level: Level) -> list[str]:
 # ── 내부 도우미 ──────────────────────────────────────────────
 def _find_all(pattern: str, text: str) -> list[tuple[int, int]]:
     return [m.span() for m in re.finditer(pattern, text)]
+
+
+def _report_jab(text_norm: str) -> bool:
+    """이름 없이 "신고함" 이라고 쏘아붙이는 말인가. 욕을 들은 사람의 대응("욕하면 신고함")은 아니다."""
+    return bool(lexicon.REPORT_JAB.search(text_norm)) and not lexicon.REPORT_FAIR.search(text_norm)
+
+
+def _gap(message: ChatMessage, history: list[ChatMessage], players: list[Player]) -> tuple[str | None] | None:
+    """ "X 차이"·"X ㅊㅇ" 의 X 가 사람(닉네임·포지션·챔피언·팀)인가. 아니면 None, 맞으면 (대상 닉네임 또는 None,).
+
+    예) "gg 정글 차이" → ("초코우유",) (정글 = 리신), "미드ㅊㅇ" → ("미드",) (명단이 없을 때), "팀 차이" → (None,),
+        "골드 차이 3천" → None. 띄어쓰기가 빠진 OCR 결과("ㅅㄱ정글차이")도 X 의 끝 글자로 찾는다.
+    """
+    speaker = next((p for p in players if p.name == message.speaker or (p.is_me and message.is_me)), None)
+    people = _people(message, history, players)
+    for m in lexicon.GAP.finditer(message.text_norm):
+        word = m.group(1).rstrip("!?.,~")
+        if not word or lexicon.GAP_EXCUSE.match(message.text_norm, m.end()):
+            continue
+        person = next((p for p in people if len(p.name) >= 2 and word.endswith(p.name)), None)
+        if person is not None:
+            return (person.name,)
+        for name, aliases in lexicon.POSITIONS.items():
+            if any(_ends_with(word, alias) for alias in aliases):
+                return (_resolve_position(name, message, speaker, people) or name,)
+        for name in sorted(CHAMPION_ROLES, key=len, reverse=True):
+            if len(name) >= 2 and name not in AMBIGUOUS and word.endswith(name):
+                champ = canonical(name)
+                return (next((p.name for p in people if canonical(p.champion) == champ), champ),)
+        if word.endswith("팀"):
+            return (None,)
+    return None
+
+
+def _ends_with(word: str, alias: str) -> bool:
+    """낱말이 이 이름으로 끝나는가. 초성 줄임말("ㅈㄱ")은 앞 글자도 낱자이면 다른 줄임말의 일부로 본다 ("ㅋㅋㅈㄱ" 제외)."""
+    if not word.endswith(alias):
+        return False
+    if alias not in lexicon.POSITION_JAMO or len(word) == len(alias):
+        return True
+    return not ("ㄱ" <= word[-len(alias) - 1] <= "ㅣ")
 
 
 def _changed_word_spans(text: str, text_norm: str, known: list[tuple[int, int]]) -> list[tuple[int, int]]:

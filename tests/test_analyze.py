@@ -484,10 +484,13 @@ def test_judge_report_needs_more_than_one_rough_remark():
 
 
 def test_judge_context_agreement_with_words_and_defender():
-    """ "ㅇㅈ 정글 차이 심하네" 처럼 말이 붙은 맞장구는 가담, 공격하던 사람에게 하는 "그만해라" 는 가해가 아니다."""
+    """ "ㅇㅈ 정글 진짜 심하네" 처럼 말이 붙은 맞장구는 가담, 공격하던 사람에게 하는 "그만해라" 는 가해가 아니다.
+
+    ("ㅇㅈ 정글 차이 심하네" 는 "정글 차이" 자체가 비난이라 맞장구가 아니라 직접 한 비난으로 잡힌다.)
+    """
     messages = [
         _chat(0, 0, "불꽃남자", "정글 트롤이냐"),
-        _chat(1, 5, "달빛고양이", "ㅇㅈ 정글 차이 심하네"),
+        _chat(1, 5, "달빛고양이", "ㅇㅈ 정글 진짜 심하네"),
         _chat(2, 9, "밤하늘별", "징크스 그만해라 트롤 아니야"),
     ]
     result = judge.judge(judge.JudgeRequest(messages=messages, players=ROSTER, my_name="나"))
@@ -962,3 +965,80 @@ def test_kill_wish_and_fight_after_attack_is_threat(text):
 def test_fight_word_alone_is_not_threat():
     """앞선 공격이 없으면 "맞짱 뜨자" 는 게임 안의 1대1 일 수 있다."""
     assert int(_analyze([_chat(0, 0, "불꽃남자", "맞짱 뜨자")]).level) < 3
+
+
+@pytest.mark.parametrize(
+    ("text", "target"),
+    [
+        ("미드 차이 ㅋ", "미드"),
+        ("gg 정글 차이", "정글"),
+        ("정글 ㅊㅇ", "정글"),
+        ("미드ㅊㅇ", "미드"),
+        ("ㅅㄱ정글차이말좀예쁘게해", "정글"),  # OCR 이 띄어쓰기를 빠뜨린 줄
+        ("ㅈㄱ ㅊㅇ", "정글"),
+        ("ㅌ 차이 ㅋㅋ", "탑"),
+        ("리신 차이", "리신"),
+        ("팀 차이", None),
+        ("우리팀 차이 심하네", None),
+    ],
+)
+def test_gap_call_is_blame(text, target):
+    """실측 영상: "X 차이"·"X ㅊㅇ" 은 X 의 실력 탓으로 졌다는 비난이다 (명단 없이 → 대상은 문장에 쓴 이름)."""
+    out = impl.run(_req(text))
+    assert int(out.level) == 2 and "blame" in [t.value for t in out.harm_types] and out.target == target, (text, out)
+
+
+def test_gap_call_resolves_nickname_and_position():
+    """명단이 있으면 "정글 차이" 의 정글 = 리신을 고른 초코우유, 닉네임을 쓰면 그 사람."""
+    assert _analyze([_chat(0, 0, "불꽃남자", "gg 정글 차이")]).target == "초코우유"
+    assert _analyze([_chat(0, 0, "불꽃남자", "초코우유 차이")]).target == "초코우유"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "골드 차이 3천 정도 나 아직 할 만해",
+        "레벨 차이 나니까 싸우지 말자",
+        "탑 차이 나도 괜찮아 버텨",  # 위로
+        "차이가 별로 안 나네",
+        "ㅋㅋㅈㄱ 차이",  # 다른 초성 줄임말 속의 ㅈㄱ
+    ],
+)
+def test_gap_without_person_is_not_blame(text):
+    assert "blame" not in [t.value for t in impl.run(_req(text)).harm_types], text
+
+
+@pytest.mark.parametrize(
+    ("text", "target"),
+    [
+        ("ㅈㄱ 뭐함", "정글"),
+        ("ㅇㄷ 던짐", "원딜"),
+        ("ㅂㅌ 노답", "원딜"),
+        ("ㅁㄷ 왜 안 와", "미드"),
+        ("ㅅㅍ 와드 좀 박아 뭐함", "서폿"),
+    ],
+)
+def test_position_initials_are_targets(text, target):
+    """포지션을 초성으로 줄여 쓴다: ㅌ·ㅁㄷ·ㅈㄱ·ㅇㄷ·ㅅㅍ·ㅂㅌ."""
+    out = impl.run(_req(text))
+    assert int(out.level) == 2 and out.target == target, (text, out)
+
+
+@pytest.mark.parametrize("text", ["ㅇㄷ?", "ㅈㄱ 용 먹자", "ㅅㅍ 와드 고마워"])
+def test_position_initials_alone_are_clean(text):
+    assert int(impl.run(_req(text)).level) == 0, text
+
+
+@pytest.mark.parametrize("text", ["신고함", "신고함 ZZZZZ", "신고함 나 집감 ㅅㄱ", "ㅋㅋ 신고 박음"])
+def test_report_jab_is_blame(text):
+    """이름 없이 "신고함" 이라고 쏘아붙이는 말은 비난이다 (대상은 비운다)."""
+    out = impl.run(_req(text))
+    assert int(out.level) == 2 and "blame" in [t.value for t in out.harm_types], (text, out)
+
+
+@pytest.mark.parametrize(
+    "text", ["욕 계속하면 끝나고 신고함", "그만해 캡처해뒀고 끝나고 신고할게", "신고하지 말고 그냥 하자"]
+)
+def test_fair_report_warning_is_clean(text):
+    """욕을 들은 사람의 정당한 대응은 비난이 아니다."""
+    assert int(impl.run(_req(text)).level) == 0, text

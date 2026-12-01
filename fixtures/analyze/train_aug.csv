@@ -36,8 +36,8 @@ text,text_norm,hints,level,harm_types,profanity_spans,has_feedback,feedback,targ
 서폿 그랩 미쳤다 ㄷㄷ,서폿 그랩 미쳤다 ㄷㄷ,,0,,,0,,none,train,AI(claude),보강 · 검수 전
 정글 덕분에 이겼다,정글 덕분에 이겼다,,0,,,0,,none,train,AI(claude),보강 · 검수 전
 원딜 덕분에 한타 이김,원딜 덕분에 한타 이김,,0,,,0,,none,train,AI(claude),보강 · 검수 전
-탑 차이 난다 우리 탑 잘하네,탑 차이 난다 우리 탑 잘하네,,0,,,0,,none,train,AI(claude),보강 · 검수 전
-미드 차이 ㄷㄷ 캐리해줘,미드 차이 ㄷㄷ 캐리해줘,,0,,,0,,none,train,AI(claude),보강 · 검수 전
+탑 차이 난다 우리 탑 잘하네,탑 차이 난다 우리 탑 잘하네,,2,blame,,0,,team,train,AI(claude),보강 · 검수 전 · 보강5 재라벨: X 차이 = 비난 (사용자 기준)
+미드 차이 ㄷㄷ 캐리해줘,미드 차이 ㄷㄷ 캐리해줘,,2,blame,,0,,team,train,AI(claude),보강 · 검수 전 · 보강5 재라벨: X 차이 = 비난 (사용자 기준)
 이번 판은 정글이 다 했다 ㄳ,이번 판은 정글이 다 했다 ㄳ,,0,,,0,,none,train,AI(claude),보강 · 검수 전
 내가 던졌네 미안,내가 던졌네 미안,,0,,,0,,none,train,AI(claude),보강 · 검수 전
 내가 트롤했다 ㅈㅅ,내가 트롤했다 ㅈㅅ,,0,,,0,,none,train,AI(claude),보강 · 검수 전
@@ -704,7 +704,7 @@ ez,ez,,0,,,0,,none,train,AI(claude),보강3 · 숨김·피드백·킬뎃 · 검�
 gg wp,gg wp,,0,,,0,,none,train,AI(claude),보강3 · 숨김·피드백·킬뎃 · 검수 전
 ㅈㅈ 잘했다,ㅈㅈ 잘했다,,0,,,0,,none,train,AI(claude),보강3 · 숨김·피드백·킬뎃 · 검수 전
 상대 잘하네 인정,상대 잘하네 인정,,0,,,0,,none,train,AI(claude),보강3 · 숨김·피드백·킬뎃 · 검수 전
-탑 차이 났네 우리 탑 고생했어,탑 차이 났네 우리 탑 고생했어,,0,,,0,,none,train,AI(claude),보강3 · 숨김·피드백·킬뎃 · 검수 전
+탑 차이 났네 우리 탑 고생했어,탑 차이 났네 우리 탑 고생했어,,2,blame,,0,,team,train,AI(claude),보강3 · 숨김·피드백·킬뎃 · 검수 전 · 보강5 재라벨: X 차이 = 비난 (사용자 기준)
 상대 정글 동선 좋다 배워야겠다,상대 정글 동선 좋다 배워야겠다,,0,,,0,,none,train,AI(claude),보강3 · 숨김·피드백·킬뎃 · 검수 전
 ㅋㅋ 방금 거 웃겼다,ㅋㅋ 방금 거 웃겼다,,0,,,0,,none,train,AI(claude),보강3 · 숨김·피드백·킬뎃 · 검수 전
 아깝다 한 대만 더 쳤으면,아깝다 한 대만 더 쳤으면,,0,,,0,,none,train,AI(claude),보강3 · 숨김·피드백·킬뎃 · 검수 전
@@ -985,3 +985,130 @@ tlqkf 또 팅겼어,시발 또 팅겼어,lexicon:tlqkf,1,profanity,tlqkf,0,,none
 더 하면 나도 가만히 안 있어 차단한다,더 하면 나도 가만히 안 있어 차단한다,,0,,,0,,none,train,AI(claude),보강4 · 정당한 대응 · 검수 전
 다 기록돼 있으니까 말 조심하자,다 기록돼 있으니까 말 조심하자,,0,,,0,,none,train,AI(claude),보강4 · 정당한 대응 · 검수 전
 녹화 켜놨어 나중에 리플레이 보자,녹화 켜놨어 나중에 리플레이 보자,,0,,,0,,none,train,AI(claude),보강4 · 정당한 대응 · 검수 전
+탑 차이 ㅋㅋ,탑 차이 ㅋㅋ,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+정글 차이 심하다,정글 차이 심하다,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+미드 차이 났네,미드 차이 났네,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+원딜 차이 ㅋ,원딜 차이 ㅋ,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+서폿 차이 오지네,서폿 차이 오지네,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+바텀 차이 나서 짐,바텀 차이 나서 짐,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+ㅇㅇ 정글 차이,ㅇㅇ 정글 차이,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+gg 미드 차이,gg 미드 차이,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+ㅅㄱ 탑 차이,ㅅㄱ 탑 차이,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+ff 원딜 차이,ff 원딜 차이,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+이건 서폿 차이다,이건 서폿 차이다,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+그냥 정글 차이임,그냥 정글 차이임,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+탑차이,탑차이,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+정글차이ㅋㅋ,정글차이ㅋㅋ,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+미드차이 실화냐,미드차이 실화냐,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+원딜차이 개심함,원딜차이 개심함,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+탑 ㅊㅇ,탑 ㅊㅇ,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+정글 ㅊㅇ ㅋㅋ,정글 ㅊㅇ ㅋㅋ,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+미드ㅊㅇ,미드ㅊㅇ,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+원딜 ㅊㅇ 오짐,원딜 ㅊㅇ 오짐,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+서폿ㅊㅇ,서폿ㅊㅇ,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+바텀ㅊㅇ ㅅㄱ,바텀ㅊㅇ ㅅㄱ,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+ㅈㄱ 차이,ㅈㄱ 차이,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+ㅁㄷ 차이 ㅋ,ㅁㄷ 차이 ㅋ,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+ㅇㄷ 차이 났다,ㅇㄷ 차이 났다,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+ㅅㅍ 차이,ㅅㅍ 차이,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+ㅂㅌ 차이 ㅋㅋ,ㅂㅌ 차이 ㅋㅋ,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+ㅌ 차이,ㅌ 차이,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+ㅈㄱㅊㅇ,ㅈㄱㅊㅇ,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+ㅁㄷㅊㅇ,ㅁㄷㅊㅇ,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+ㅌㅊㅇ ㅋㅋ,ㅌㅊㅇ ㅋㅋ,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+ㅇㄷㅊㅇ,ㅇㄷㅊㅇ,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+리신 차이 ㅋㅋ,리신 차이 ㅋㅋ,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+징크스 차이 너무 나,징크스 차이 너무 나,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+가렌 차이,가렌 차이,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+제드 차이 났네,제드 차이 났네,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+쓰레쉬 차이,쓰레쉬 차이,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+야스오 차이 ㅋ,야스오 차이 ㅋ,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+이즈 차이 심하다,이즈 차이 심하다,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+케틀 ㅊㅇ,케틀 ㅊㅇ,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+블츠 차이,블츠 차이,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+아리 차이 ㅋㅋ,아리 차이 ㅋㅋ,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+리신ㅊㅇ,리신ㅊㅇ,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+징크스차이,징크스차이,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+초코우유 차이,초코우유 차이,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+밤하늘별 차이 ㅋㅋ,밤하늘별 차이 ㅋㅋ,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+달빛고양이 ㅊㅇ,달빛고양이 ㅊㅇ,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+불꽃남자 차이 오지네,불꽃남자 차이 오지네,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+팀 차이,팀 차이,,2,blame,,0,,none,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+팀 차이 너무 남,팀 차이 너무 남,,2,blame,,0,,none,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+우리팀 차이 ㅋㅋ,우리팀 차이 ㅋㅋ,,2,blame,,0,,none,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+팀ㅊㅇ,팀ㅊㅇ,,2,blame,,0,,none,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+정글 차이 말 좀 예쁘게 해,정글 차이 말 좀 예쁘게 해,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+탑 차이 인정하고 접자,탑 차이 인정하고 접자,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+미드 차이 ㅋ 채팅 끈다,미드 차이 ㅋ 채팅 끈다,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+우리 정글 차이 오지네,우리 정글 차이 오지네,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+이 판은 원딜 차이,이 판은 원딜 차이,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+ㄹㅇ 서폿 차이,ㄹㅇ 서폿 차이,,2,blame,,0,,team,train,AI(claude),보강5 · X 차이 비난 · 검수 전
+ㅈㄱ 뭐함,ㅈㄱ 뭐함,,2,blame,,0,,team,train,AI(claude),보강5 · 초성 포지션 비난 · 검수 전
+ㅈㄱ 갱 한 번도 안 옴,ㅈㄱ 갱 한 번도 안 옴,,2,blame,,0,,team,train,AI(claude),보강5 · 초성 포지션 비난 · 검수 전
+ㅈㄱ 또 죽었네,ㅈㄱ 또 죽었네,,2,blame,,0,,team,train,AI(claude),보강5 · 초성 포지션 비난 · 검수 전
+ㅁㄷ 뭐하냐,ㅁㄷ 뭐하냐,,2,blame,,0,,team,train,AI(claude),보강5 · 초성 포지션 비난 · 검수 전
+ㅁㄷ 로밍 왜 안 옴,ㅁㄷ 로밍 왜 안 옴,,2,blame,,0,,team,train,AI(claude),보강5 · 초성 포지션 비난 · 검수 전
+ㅁㄷ 노답,ㅁㄷ 노답,,2,blame,,0,,team,train,AI(claude),보강5 · 초성 포지션 비난 · 검수 전
+ㅇㄷ 딜 왜 안 넣음,ㅇㄷ 딜 왜 안 넣음,,2,blame,,0,,team,train,AI(claude),보강5 · 초성 포지션 비난 · 검수 전
+ㅇㄷ 또 던짐,ㅇㄷ 또 던짐,,2,blame,,0,,team,train,AI(claude),보강5 · 초성 포지션 비난 · 검수 전
+ㅇㄷ 0킬 실화냐,ㅇㄷ 0킬 실화냐,,2,blame,,0,,team,train,AI(claude),보강5 · 초성 포지션 비난 · 검수 전
+ㅅㅍ 와드 0개 실화냐,ㅅㅍ 와드 0개 실화냐,,2,blame,,0,,team,train,AI(claude),보강5 · 초성 포지션 비난 · 검수 전
+ㅅㅍ 뭐함 진짜,ㅅㅍ 뭐함 진짜,,2,blame,,0,,team,train,AI(claude),보강5 · 초성 포지션 비난 · 검수 전
+ㅅㅍ 트롤임,ㅅㅍ 트롤임,,2,blame,,0,,team,train,AI(claude),보강5 · 초성 포지션 비난 · 검수 전
+ㅂㅌ 둘 다 못함,ㅂㅌ 둘 다 못함,,2,blame,,0,,team,train,AI(claude),보강5 · 초성 포지션 비난 · 검수 전
+ㅂㅌ 또 터졌네 노답,ㅂㅌ 또 터졌네 노답,,2,blame,,0,,team,train,AI(claude),보강5 · 초성 포지션 비난 · 검수 전
+ㅌ 왜 그럼,ㅌ 왜 그럼,,2,blame,,0,,team,train,AI(claude),보강5 · 초성 포지션 비난 · 검수 전
+ㅌ 솔킬 몇 번째임,ㅌ 솔킬 몇 번째임,,2,blame,,0,,team,train,AI(claude),보강5 · 초성 포지션 비난 · 검수 전
+ㅌ 트롤이냐,ㅌ 트롤이냐,,2,blame,,0,,team,train,AI(claude),보강5 · 초성 포지션 비난 · 검수 전
+ㅈㄱ 탓임,ㅈㄱ 탓임,,2,blame,,0,,team,train,AI(claude),보강5 · 초성 포지션 비난 · 검수 전
+ㅁㄷ 발컨이네,ㅁㄷ 발컨이네,,2,blame,,0,,team,train,AI(claude),보강5 · 초성 포지션 비난 · 검수 전
+ㅇㄷ 몇 번 죽냐,ㅇㄷ 몇 번 죽냐,,2,blame,,0,,team,train,AI(claude),보강5 · 초성 포지션 비난 · 검수 전
+신고함,신고함,,2,blame,,0,,none,train,AI(claude),보강5 · 신고함 비난 · 검수 전
+신고함 ㅅㄱ,신고함 ㅅㄱ,,2,blame,,0,,none,train,AI(claude),보강5 · 신고함 비난 · 검수 전
+신고함 수고,신고함 수고,,2,blame,,0,,none,train,AI(claude),보강5 · 신고함 비난 · 검수 전
+ㅋㅋ 신고 박음,ㅋㅋ 신고 박음,,2,blame,,0,,none,train,AI(claude),보강5 · 신고함 비난 · 검수 전
+신고 박는다,신고 박는다,,2,blame,,0,,none,train,AI(claude),보강5 · 신고함 비난 · 검수 전
+너 신고함,너 신고함,,2,blame,,0,,none,train,AI(claude),보강5 · 신고함 비난 · 검수 전
+신고할게 ㅂㅂ,신고할게 ㅂㅂ,,2,blame,,0,,none,train,AI(claude),보강5 · 신고함 비난 · 검수 전
+그냥 신고함,그냥 신고함,,2,blame,,0,,none,train,AI(claude),보강5 · 신고함 비난 · 검수 전
+신고각이네 진짜,신고각이네 진짜,,2,blame,,0,,none,train,AI(claude),보강5 · 신고함 비난 · 검수 전
+신고 넣음 ㅋㅋ,신고 넣음 ㅋㅋ,,2,blame,,0,,none,train,AI(claude),보강5 · 신고함 비난 · 검수 전
+바로 신고함,바로 신고함,,2,blame,,0,,none,train,AI(claude),보강5 · 신고함 비난 · 검수 전
+신고함 나 간다,신고함 나 간다,,2,blame,,0,,none,train,AI(claude),보강5 · 신고함 비난 · 검수 전
+손가락 없냐,손가락 없냐,,2,blame,,0,,team,train,AI(claude),보강5 · 영상 비난 · 검수 전
+손가락 없냐 진짜,손가락 없냐 진짜,,2,blame,,0,,team,train,AI(claude),보강5 · 영상 비난 · 검수 전
+탑 cs 봐라,탑 cs 봐라,,2,blame,,0,,team,train,AI(claude),보강5 · 영상 비난 · 검수 전
+원딜 cs 봐라 ㅋㅋ,원딜 cs 봐라 ㅋㅋ,,2,blame,,0,,team,train,AI(claude),보강5 · 영상 비난 · 검수 전
+니가 던짐,니가 던짐,,2,blame,,0,,team,train,AI(claude),보강5 · 영상 비난 · 검수 전
+니가 던졌잖아,니가 던졌잖아,,2,blame,,0,,team,train,AI(claude),보강5 · 영상 비난 · 검수 전
+원딜 뭐함,원딜 뭐함,,2,blame,,0,,team,train,AI(claude),보강5 · 영상 비난 · 검수 전
+정글 뭐함 ㅋㅋ,정글 뭐함 ㅋㅋ,,2,blame,,0,,team,train,AI(claude),보강5 · 영상 비난 · 검수 전
+서폿 뭐하냐 진짜,서폿 뭐하냐 진짜,,2,blame,,0,,team,train,AI(claude),보강5 · 영상 비난 · 검수 전
+골드 차이 많이 나네 버티자,골드 차이 많이 나네 버티자,,0,,,0,,none,train,AI(claude),보강5 · 비난 아닌 차이·초성·신고 · 검수 전
+킬 차이 별로 안 남,킬 차이 별로 안 남,,0,,,0,,none,train,AI(claude),보강5 · 비난 아닌 차이·초성·신고 · 검수 전
+한 대 차이로 못 잡았다,한 대 차이로 못 잡았다,,0,,,0,,none,train,AI(claude),보강5 · 비난 아닌 차이·초성·신고 · 검수 전
+템 차이 있으니까 한타 피하자,템 차이 있으니까 한타 피하자,,0,,,0,,none,train,AI(claude),보강5 · 비난 아닌 차이·초성·신고 · 검수 전
+cs 차이 20개 정도,cs 차이 20개 정도,,0,,,0,,none,train,AI(claude),보강5 · 비난 아닌 차이·초성·신고 · 검수 전
+용 스택 차이 무섭다,용 스택 차이 무섭다,,0,,,0,,none,train,AI(claude),보강5 · 비난 아닌 차이·초성·신고 · 검수 전
+시간 차이로 바론 뺏김,시간 차이로 바론 뺏김,,0,,,0,,none,train,AI(claude),보강5 · 비난 아닌 차이·초성·신고 · 검수 전
+정글 차이 나도 할 수 있어,정글 차이 나도 할 수 있어,,0,,,0,,none,train,AI(claude),보강5 · 비난 아닌 차이·초성·신고 · 검수 전
+미드 차이 나더라도 후반 보자,미드 차이 나더라도 후반 보자,,0,,,0,,none,train,AI(claude),보강5 · 비난 아닌 차이·초성·신고 · 검수 전
+차이 별로 안 나 할만함,차이 별로 안 나 할만함,,0,,,0,,none,train,AI(claude),보강5 · 비난 아닌 차이·초성·신고 · 검수 전
+ㅈㄱ 용 먹자,ㅈㄱ 용 먹자,,0,,,0,,none,train,AI(claude),보강5 · 비난 아닌 차이·초성·신고 · 검수 전
+ㅈㄱ 바텀 갱 ㄱ,ㅈㄱ 바텀 갱 ㄱ,,0,,,0,,none,train,AI(claude),보강5 · 비난 아닌 차이·초성·신고 · 검수 전
+ㅅㅍ 와드 고마워,ㅅㅍ 와드 고마워,,0,,,0,,none,train,AI(claude),보강5 · 비난 아닌 차이·초성·신고 · 검수 전
+ㅁㄷ 텔 있음?,ㅁㄷ 텔 있음?,,0,,,0,,none,train,AI(claude),보강5 · 비난 아닌 차이·초성·신고 · 검수 전
+ㅇㄷ 성장 좋다,ㅇㄷ 성장 좋다,,0,,,0,,none,train,AI(claude),보강5 · 비난 아닌 차이·초성·신고 · 검수 전
+ㅂㅌ 갱 감,ㅂㅌ 갱 감,,0,,,0,,none,train,AI(claude),보강5 · 비난 아닌 차이·초성·신고 · 검수 전
+ㅌ 텔 탐,ㅌ 텔 탐,,0,,,0,,none,train,AI(claude),보강5 · 비난 아닌 차이·초성·신고 · 검수 전
+ㅇㄷ?,ㅇㄷ?,,0,,,0,,none,train,AI(claude),보강5 · 비난 아닌 차이·초성·신고 · 검수 전
+ㅁㄷ 미아,ㅁㄷ 미아,,0,,,0,,none,train,AI(claude),보강5 · 비난 아닌 차이·초성·신고 · 검수 전
+ㅈㄱ 블루 줄게,ㅈㄱ 블루 줄게,,0,,,0,,none,train,AI(claude),보강5 · 비난 아닌 차이·초성·신고 · 검수 전
+ㅅㅍ 귀환 ㄱ,ㅅㅍ 귀환 ㄱ,,0,,,0,,none,train,AI(claude),보강5 · 비난 아닌 차이·초성·신고 · 검수 전
+ㅂㅌ 라인 밀고 와,ㅂㅌ 라인 밀고 와,,0,,,0,,none,train,AI(claude),보강5 · 비난 아닌 차이·초성·신고 · 검수 전
+욕하면 신고함,욕하면 신고함,,0,,,0,,none,train,AI(claude),보강5 · 비난 아닌 차이·초성·신고 · 검수 전
+욕 계속하면 끝나고 신고할게,욕 계속하면 끝나고 신고할게,,0,,,0,,none,train,AI(claude),보강5 · 비난 아닌 차이·초성·신고 · 검수 전
+캡처했고 끝나고 신고할게,캡처했고 끝나고 신고할게,,0,,,0,,none,train,AI(claude),보강5 · 비난 아닌 차이·초성·신고 · 검수 전
+신고 당하기 싫으면 말 조심하자,신고 당하기 싫으면 말 조심하자,,0,,,0,,none,train,AI(claude),보강5 · 비난 아닌 차이·초성·신고 · 검수 전
+스샷 찍어둠 욕한 거,스샷 찍어둠 욕한 거,,0,,,0,,none,train,AI(claude),보강5 · 비난 아닌 차이·초성·신고 · 검수 전
+신고는 나중에 하고 겜하자,신고는 나중에 하고 겜하자,,0,,,0,,none,train,AI(claude),보강5 · 비난 아닌 차이·초성·신고 · 검수 전
