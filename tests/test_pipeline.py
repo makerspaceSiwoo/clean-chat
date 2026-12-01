@@ -93,6 +93,17 @@ def test_frames_are_deduplicated_between_ocr_calls():
     assert [ln.id for ln in dedup.new_lines(lines[1:])] == ["x3"]  # 채팅창이 한 줄 밀려 올라감
 
 
+def test_empty_frame_keeps_previous_lines_for_overlap():
+    """채팅창이 잠깐 숨겨져 글자가 하나도 안 읽히면 겹침 기준을 바꾸지 않는다."""
+    lines = [RawLine(id=f"x{i}", ts=0, text=f"줄 {i}", source="ocr") for i in range(4)]
+    blank = RawLine(id="b", ts=0, text="   ", source="ocr")
+    dedup = LineDedup()
+    assert [ln.id for ln in dedup.new_lines(lines[:3])] == ["x0", "x1", "x2"]
+    assert dedup.new_lines([]) == [] and dedup.new_lines([blank]) == []  # 채팅창 숨김
+    assert dedup.new_lines(lines[:3]) == []  # 다시 보여도 이미 처리한 줄
+    assert [ln.id for ln in dedup.new_lines(lines[1:])] == ["x3"]
+
+
 def test_process_frame_runs_ocr_then_lines():
     frame: Frame = fixture_pairs("ocr")[0][0]
     p = Pipelines(fixture_modules())
